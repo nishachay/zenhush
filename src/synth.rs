@@ -8,7 +8,6 @@
 //! All playback transitions (start, resume, switch, pause, sleep-timer
 //! expiry) ramp smoothly to stay 100% click- and pop-free.
 
-use std::collections::VecDeque;
 use std::f32::consts::TAU;
 
 use rand::rngs::SmallRng;
@@ -24,12 +23,6 @@ pub const PEAK_KNEE: f32 = 0.89;
 
 /// Headroom factor so loudest slider corners stay below clipping.
 pub const HEADROOM: f32 = 0.5;
-
-/// Visualizer normalization multiplier.
-pub const RMS_SCALE: f32 = 12.0;
-
-/// ~15 ms RMS window at 44.1 kHz (scales with sample_rate).
-pub const RMS_WINDOW_MS: f32 = 15.0;
 
 pub const DEFAULT_VOLUME: u8 = 70;
 pub const DEFAULT_DEPTH: u8 = 65;
@@ -151,12 +144,15 @@ fn output_gain(kind: Sound) -> f32 {
 struct MonoVoice {
     rng: SmallRng,
     sample_rate: f32,
-    // Brown / pink / wind filter states
+    inv_sr: f32,
+    // Brown / pink filter states
     brown: f32,
+    brown_leak: f32,
+    brown_drive: f32,
     p0: f32,
     p1: f32,
     p2: f32,
-    // Rain droplet / crackle state
+    // Rain droplet state
     drop: f32,
     drop_decay: f32,
     drop_prev: f32,
@@ -165,42 +161,68 @@ struct MonoVoice {
     crackle_decay: f32,
     crackle_lp: f32,
     pop_env: f32,
+    pop_decay: f32,
     pop_phase: f32,
-    pop_freq: f32,
-    // Forest cricket shimmer state
+    pop_phase_step: f32,
+    // Forest wind & night texture state
     cricket_env: f32,
+    cricket_decay: f32,
     cricket_phase: f32,
-    cricket_pulse_t: f32,
-    // Ocean / Drone phase
-    t: f32,
+    cricket_phase_step: f32,
+    cricket_pulse_p: f32,
+    // Bounded [0, 1) phase accumulators prevent float32 drift over 100+ hr sessions
+    phase_a: f32,
+    phase_b: f32,
+    phase_c: f32,
+    phase_d: f32,
+    phase_e: f32,
     phase_offset: f32,
     drone_lp: f32,
+    drone_lp_a: f32,
+}
+
+#[inline]
+fn wrap01(x: f32) -> f32 {
+    if x >= 1.0 { x - 1.0 } else { x }
 }
 
 impl MonoVoice {
     fn new(sample_rate: u32, phase_offset: f32) -> Self {
+        let sr = sample_rate.max(8000) as f32;
+        let dt_scale = 44_100.0 / sr;
         MonoVoice {
             rng: SmallRng::seed_from_u64(rand::random()),
-            sample_rate: sample_rate.max(8000) as f32,
+            sample_rate: sr,
+            inv_sr: 1.0 / sr,
             brown: 0.0,
+            brown_leak: 1.0 - 0.002 * dt_scale,
+            brown_drive: 0.02 * dt_scale.sqrt(),
             p0: 0.0,
             p1: 0.0,
             p2: 0.0,
             drop: 0.0,
-            drop_decay: 0.0,
+            drop_decay: (-1.0 / (sr * 0.0022)).exp(),
             drop_prev: 0.0,
             crackle_env: 0.0,
             crackle_decay: 0.0,
             crackle_lp: 0.0,
             pop_env: 0.0,
+            pop_decay: (-1.0 / (sr * 0.012)).exp(),
             pop_phase: 0.0,
-            pop_freq: 220.0,
+            pop_phase_step: 0.0,
             cricket_env: 0.0,
+            cricket_decay: (-1.0 / (sr * 0.18)).exp(),
             cricket_phase: 0.0,
-            cricket_pulse_t: 0.0,
-            t: 0.0,
+            cricket_phase_step: TAU * (3800.0 + phase_offset * 90.0) / sr,
+            cricket_pulse_p: 0.0,
+            phase_a: (phase_offset / TAU).rem_euclid(1.0),
+            phase_b: (1.3 / TAU + 0.5 * phase_offset / TAU).rem_euclid(1.0),
+            phase_c: 0.0,
+            phase_d: 0.0,
+            phase_e: (0.4 * phase_offset / TAU).rem_euclid(1.0),
             phase_offset,
             drone_lp: 0.0,
+            drone_lp_a: 1.0 - (-TAU * 340.0 / sr).exp(),
         }
     }
 
@@ -214,10 +236,7 @@ impl MonoVoice {
 
     #[inline]
     fn brown_step(&mut self, w: f32) -> f32 {
-        // Scale integration rate gently relative to 44.1 kHz
-        let dt_scale = 44_100.0 / self.sample_rate;
-        let leak = 1.0 - 0.002 * dt_scale;
-        self.brown = leak * self.brown + (0.02 * dt_scale.sqrt()) * w;
+        self.brown = self.brown_leak * self.brown + self.brown_drive * w;
         self.brown * 8.0
     }
 
@@ -225,6 +244,7 @@ impl MonoVoice {
         let r = self.rng.random::<f32>();
         let w = r * 2.0 - 1.0;
         let sr = self.sample_rate;
+        let inv_sr = self.inv_sr;
 
         match kind {
             Sound::White => w,
@@ -232,9 +252,8 @@ impl MonoVoice {
             Sound::Pink => self.pink_step(w),
             Sound::Rain => {
                 let base = self.pink_step(w);
-                if self.rng.random::<f32>() < 26.0 / sr {
+                if self.rng.random::<f32>() < 26.0 * inv_sr {
                     self.drop = self.rng.random_range(0.28..1.0);
-                    self.drop_decay = (-1.0 / (sr * 0.0022)).exp();
                 }
                 self.drop *= self.drop_decay;
                 let drop = self.drop * self.rng.random_range(-1.0..1.0);
@@ -244,77 +263,74 @@ impl MonoVoice {
             }
             Sound::Ocean => {
                 let b = self.brown_step(w);
-                self.t += 1.0 / sr;
-                // Slow rolling wave with subtle L/R phase drift for spatial depth
-                let lfo = 0.54
-                    + 0.30 * (TAU * 0.07 * self.t + self.phase_offset).sin()
-                    + 0.16 * (TAU * 0.125 * self.t + 1.3 + self.phase_offset * 0.5).sin();
+                self.phase_a = wrap01(self.phase_a + 0.07 * inv_sr);
+                self.phase_b = wrap01(self.phase_b + 0.125 * inv_sr);
+                let lfo =
+                    0.54 + 0.30 * (TAU * self.phase_a).sin() + 0.16 * (TAU * self.phase_b).sin();
                 b * lfo.max(0.06)
             }
             Sound::Fireplace => {
-                // Warm ember rumble + crisp stochastic crackles + occasional soft wood pops
                 let ember = self.brown_step(w) * 0.42;
                 let air = self.pink_step(w) * 0.35;
 
-                // Fine high-frequency crackle bursts
-                if self.rng.random::<f32>() < 16.0 / sr {
+                if self.rng.random::<f32>() < 16.0 * inv_sr {
                     self.crackle_env = self.rng.random_range(0.35..1.0);
-                    self.crackle_decay = (-1.0 / (sr * self.rng.random_range(0.001..0.0045))).exp();
+                    self.crackle_decay = (-inv_sr / self.rng.random_range(0.001..0.0045)).exp();
                 }
                 self.crackle_env *= self.crackle_decay;
                 let raw_crackle = self.crackle_env * self.rng.random_range(-1.0..1.0);
                 let crackle_hp = raw_crackle - self.crackle_lp;
                 self.crackle_lp = raw_crackle * 0.65 + self.crackle_lp * 0.35;
 
-                // Occasional soft warm wood pop
-                if self.rng.random::<f32>() < 1.8 / sr && self.pop_env < 0.02 {
+                if self.rng.random::<f32>() < 1.8 * inv_sr && self.pop_env < 0.02 {
                     self.pop_env = self.rng.random_range(0.35..0.75);
-                    self.pop_freq = self.rng.random_range(160.0..420.0);
+                    self.pop_phase_step = TAU * self.rng.random_range(160.0..420.0) * inv_sr;
                     self.pop_phase = 0.0;
                 }
-                self.pop_env *= (-1.0 / (sr * 0.012)).exp();
-                self.pop_phase += TAU * self.pop_freq / sr;
-                let pop = self.pop_env * self.pop_phase.sin();
+                self.pop_env *= self.pop_decay;
+                self.pop_phase = wrap01(self.pop_phase + self.pop_phase_step / TAU);
+                let pop = self.pop_env * (TAU * self.pop_phase).sin();
 
                 ember + air + crackle_hp * 0.58 + pop * 0.35
             }
             Sound::Forest => {
-                // Breathing wind through leaves + subtle nocturnal shimmer
-                self.t += 1.0 / sr;
+                self.phase_a = wrap01(self.phase_a + 0.05 * inv_sr);
+                self.phase_b = wrap01(self.phase_b + 0.11 * inv_sr);
                 let wind_lfo = 0.55
-                    + 0.30 * (TAU * 0.05 * self.t + self.phase_offset).sin()
-                    + 0.15 * (TAU * 0.11 * self.t + 0.7).sin();
+                    + 0.30 * (TAU * self.phase_a).sin()
+                    + 0.15 * (TAU * self.phase_b + 0.7).sin();
                 let wind = self.pink_step(w) * (0.45 + 0.55 * wind_lfo.max(0.0));
                 let bed = self.brown_step(w) * 0.25;
 
-                // Gentle distant cricket/night texture (very soft, non-intrusive)
-                self.cricket_pulse_t += 1.0 / sr;
-                if self.rng.random::<f32>() < 0.6 / sr && self.cricket_env < 0.01 {
+                self.cricket_pulse_p = wrap01(self.cricket_pulse_p + 18.0 * inv_sr);
+                if self.rng.random::<f32>() < 0.6 * inv_sr && self.cricket_env < 0.01 {
                     self.cricket_env = self.rng.random_range(0.08..0.18);
                 }
-                self.cricket_env *= (-1.0 / (sr * 0.18)).exp();
-                self.cricket_phase += TAU * (3800.0 + self.phase_offset * 90.0) / sr;
-                let pulse = (TAU * 18.0 * self.cricket_pulse_t).sin().max(0.0);
-                let cricket = self.cricket_env * pulse * self.cricket_phase.sin() * 0.35;
+                self.cricket_env *= self.cricket_decay;
+                self.cricket_phase = wrap01(self.cricket_phase + self.cricket_phase_step / TAU);
+                let pulse = (TAU * self.cricket_pulse_p).sin().max(0.0);
+                let cricket = self.cricket_env * pulse * (TAU * self.cricket_phase).sin() * 0.35;
 
                 wind + bed + cricket
             }
             Sound::Drone => {
-                // Warm harmonic deep-focus pad (A2/E3/A3 detuned + breathing filter + brown bed)
-                self.t += 1.0 / sr;
                 let detune = 1.0 + self.phase_offset * 0.0022;
+                self.phase_d = wrap01(self.phase_d + 0.04 * inv_sr);
                 let f1 = 110.0 * detune;
                 let f2 = 164.81 * (2.0 - detune);
-                let f3 = 220.0 * (1.0 + (TAU * 0.04 * self.t).sin() * 0.0015);
-                let breath = 0.72 + 0.28 * (TAU * 0.065 * self.t + self.phase_offset * 0.4).sin();
-                let pad = (0.50 * (TAU * f1 * self.t).sin()
-                    + 0.30 * (TAU * f2 * self.t).sin()
-                    + 0.20 * (TAU * f3 * self.t).sin())
+                let f3 = 220.0 * (1.0 + (TAU * self.phase_d).sin() * 0.0015);
+                self.phase_a = wrap01(self.phase_a + f1 * inv_sr);
+                self.phase_b = wrap01(self.phase_b + f2 * inv_sr);
+                self.phase_c = wrap01(self.phase_c + f3 * inv_sr);
+                self.phase_e = wrap01(self.phase_e + 0.065 * inv_sr);
+                let breath = 0.72 + 0.28 * (TAU * self.phase_e).sin();
+                let pad = (0.50 * (TAU * self.phase_a).sin()
+                    + 0.30 * (TAU * self.phase_b).sin()
+                    + 0.20 * (TAU * self.phase_c).sin())
                     * breath;
-                // Soft one-pole warming filter on the pad
-                let lp_a = 1.0 - (-TAU * 340.0 / sr).exp();
-                self.drone_lp += lp_a * (pad - self.drone_lp);
+                self.drone_lp += self.drone_lp_a * (pad - self.drone_lp);
                 let bed = self.brown_step(w) * 0.26;
+                let _ = sr;
                 self.drone_lp * 0.65 + bed
             }
         }
@@ -392,12 +408,6 @@ pub struct Synth {
     pause_fade_left: usize,
     pause_fade_total: usize,
     paused_silenced: bool,
-
-    // RMS visualizer feed
-    rms_chunk: usize,
-    rms_ring: VecDeque<f32>,
-    rms_acc: f32,
-    rms_n: usize,
 }
 
 impl Synth {
@@ -405,7 +415,6 @@ impl Synth {
         let sr = sample_rate.max(8000);
         let fade_samples = (0.15 * sr as f32) as usize;
         let pause_fade_total = (0.065 * sr as f32) as usize;
-        let rms_chunk = ((RMS_WINDOW_MS / 1000.0) * sr as f32).max(64.0) as usize;
 
         let mut s = Synth {
             sample_rate: sr,
@@ -433,10 +442,6 @@ impl Synth {
             pause_fade_left: 0,
             pause_fade_total,
             paused_silenced: false,
-            rms_chunk,
-            rms_ring: VecDeque::with_capacity(64),
-            rms_acc: 0.0,
-            rms_n: 0,
         };
         s.set_depth(DEFAULT_DEPTH);
         s.set_rumble(DEFAULT_RUMBLE);
@@ -496,7 +501,6 @@ impl Synth {
         self.depth_state = [0.0; 2];
         self.rumble_state = [0.0; 2];
         self.warm_lp_state = [0.0; 2];
-        self.rms_ring.clear();
         self.fade_in_left = self.fade_samples;
         self.paused_silenced = false;
     }
@@ -535,15 +539,6 @@ impl Synth {
 
     pub fn is_pause_fade_done(&self) -> bool {
         self.paused_silenced
-    }
-
-    pub fn drain_rms(&mut self) -> Vec<f32> {
-        self.rms_ring.drain(..).collect()
-    }
-
-    #[cfg(test)]
-    pub fn rms_values(&self) -> Vec<f32> {
-        self.rms_ring.iter().copied().collect()
     }
 
     #[inline]
@@ -595,10 +590,6 @@ impl Synth {
 
         let layer_kind = self.layer_sound;
         let layer_g = self.layer_gain * self.layer_mix;
-
-        let mut acc = self.rms_acc;
-        let mut cnt = self.rms_n;
-        let rms_chunk = self.rms_chunk;
 
         for frame in out.as_chunks_mut::<2>().0 {
             let (raw, is_file) = self.produce_primary();
@@ -680,19 +671,6 @@ impl Synth {
 
             frame[0] = l;
             frame[1] = r;
-
-            let mono_sq = 0.5 * (l * l + r * r);
-            acc += mono_sq;
-            cnt += 1;
-            if cnt >= rms_chunk {
-                let rms = (acc / cnt as f32).sqrt() * RMS_SCALE;
-                if self.rms_ring.len() == 64 {
-                    self.rms_ring.pop_front();
-                }
-                self.rms_ring.push_back((0.12 + rms).min(1.0));
-                acc = 0.0;
-                cnt = 0;
-            }
         }
 
         self.depth_state = depth_s;
@@ -702,8 +680,6 @@ impl Synth {
         self.master_fade = mf;
         self.fade_in_left = fade_in;
         self.pause_fade_left = pause_left;
-        self.rms_acc = acc;
-        self.rms_n = cnt;
     }
 }
 
@@ -785,6 +761,6 @@ mod tests {
         let mut buf = vec![0.0f32; 44_100 * 2];
         synth.render_stereo(&mut buf);
         assert!(buf.iter().all(|&s| s.abs() < 1.0));
-        assert!(!synth.rms_values().is_empty());
+        assert!(buf.iter().any(|&s| s.abs() > 0.01));
     }
 }

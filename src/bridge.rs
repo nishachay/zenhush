@@ -33,7 +33,6 @@ pub struct UiSnapshot {
     pub elapsed_secs: u64,
     pub timer_minutes: u32,
     pub timer_remaining_secs: Option<u64>,
-    pub rms_bars: Vec<f32>,
     pub audio_error: Option<String>,
     pub device_name: String,
     pub notice: Option<(String, bool)>,

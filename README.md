@@ -1,45 +1,43 @@
 # Zenhush
 
-**A minimal, fast focus audio app that lives right inside your top bar.**
+Focus audio machine in Rust that lives inside your top bar.
 
-Click Zenhush in your GNOME top bar to play/pause, pick a focus soundscape, adjust volume, set a sleep timer, or pin a local audio track as your startup default — with zero floating window clutter and ~0% idle CPU.
+![Zenhush](docs/preview.png)
 
----
+## Highlights
 
-## Features
+- **GNOME Top-Bar Popover + Cross-Platform Fallback Card** — Native GNOME 45–51 Shell extension (`zenhush@zenhush.app`, over D-Bus `org.zenhush.Control`), with middle-click Play/Pause on the panel pill. Falls back cleanly to a `330 px` pure-vector `egui` card on macOS, Windows, and non-GNOME Linux desktops.
+- **8 Procedural Stereo Soundscapes** — `Brown`, `Pink`, `White`, `Rain`, `Ocean`, `Fire`, `Forest`, and `Focus`, synthesized in real time at your output device's sample rate (`22.05–192 kHz`) with zero network calls and click-free fades.
+- **Streaming Local Audio Loop & Default Lock** — Plays `.wav`, `.mp3`, `.flac`, `.ogg`, and `.m4a` via `symphonia` through a `~192 KB` lock-free `rtrb` ring buffer (11-hour tracks stay around ~12 MB RSS), with optional 250 ms loop crossfade and one-click startup default lock.
+- **Low Footprint & Zero Idle Wakeups** — Background daemon sits at ~10–12 MB RSS and blocks on an OS condvar when paused (`cpal` stream suspended, ~0% CPU). Single stripped binary (~8.9 MB).
+- **1-Click Sleep Timer & Media Keys** — Instant `Off · 25m · 45m · 60m` presets (with 3-second fade-out) plus hardware media keys and MPRIS2 (`playerctl`, GNOME Quick Settings).
 
-- **Lives in Your Top Bar (Native GNOME Popover)**:
-  - No separate floating window getting in the way: clicking Zenhush in the GNOME top bar drops open the native popover directly below the pill.
-  - **Middle-click** the top-bar pill to Play/Pause instantly.
-  - Zero OpenGL/GPU window overhead when using the GNOME top-bar popover.
-  - Includes a crisp content-fit floating card (`336 px` wide) on macOS, Windows, non-GNOME Linux desktops, and first-run GNOME before session activation.
-- **8 Endless Stereo Soundscapes** (100% procedural on-device, zero network):
-  - **Brown**, **Pink**, **White**, **Rain**, **Ocean**, **Fire**, **Forest**, **Focus**.
-- **Your Audio File & Startup Default Lock**:
-  - Choose or drop any `.wav`, `.mp3`, `.flac`, `.ogg`, or `.m4a` file (streaming decoder, seamless loop crossfade, automatically remembered across launches).
-  - One click on **Default** locks it so Zenhush always starts with your chosen track even after playing built-in sounds.
-- **Sleep Timer**:
-  - One-tap cycle (`Off → 25m → 45m → 60m → 90m`) with gentle 3-second fade-out.
-- **Hardware Media Keys & MPRIS2**:
-  - Keyboard media keys (`Play/Pause`, `Next`, `Prev`) and GNOME's quick-settings media card control Zenhush automatically.
+## Install
 
-## Install & Run
+### Debian / Ubuntu (`.deb`)
 
-### Download Release (Recommended)
+Download `zenhush_*_amd64.deb` and `SHA256SUMS.txt` from [Releases](https://github.com/nishachay/zenhush/releases/latest):
 
-1. Download the latest binaries (or Debian/Ubuntu `.deb` package) and verify integrity with `SHA256SUMS.txt` from [Releases](https://github.com/nishachay/zenhush/releases/latest).
-2. **Ubuntu / Debian (`.deb`)**:
-   ```sh
-   sudo apt install ./zenhush_*_amd64.deb
-   ```
-3. **Standalone Linux binary**:
-   ```sh
-   sha256sum -c SHA256SUMS.txt --ignore-missing
-   chmod +x zenhush-linux-x86_64 && ./zenhush-linux-x86_64 --install
-   ```
-   This installs Zenhush to `~/.local/bin/zenhush`, creates the `.desktop` entry, and refreshes the XDG icon cache. On GNOME Wayland, log out & back in once if prompted so the native top-bar popover activates.
+```sh
+sha256sum -c SHA256SUMS.txt --ignore-missing
+sudo apt install ./zenhush_*_amd64.deb
+```
+
+On GNOME Wayland, log out and back in once after installing so GNOME Shell loads the updated top-bar extension (`v10`).
+
+### Standalone Linux Binary
+
+```sh
+sha256sum -c SHA256SUMS.txt --ignore-missing
+chmod +x zenhush-linux-x86_64
+./zenhush-linux-x86_64 --install
+```
+
+Installs to `~/.local/bin/zenhush`, writes the `.desktop` entry, and refreshes the XDG icon cache. Run `zenhush --uninstall` to remove everything.
 
 ### Build from Source
+
+Requires Rust `1.85+` (`edition = "2024"`) and Linux audio/XKB development headers (`libasound2-dev libxkbcommon-x11-0` on Debian/Ubuntu):
 
 ```sh
 git clone https://github.com/nishachay/zenhush.git
@@ -49,19 +47,36 @@ cargo build --release --locked
 ./target/release/zenhush --install
 ```
 
-*(To uninstall completely: `zenhush --uninstall`.)*
-
-## CLI Controls
+## CLI
 
 ```sh
-zenhush --background   # Start silently in the top bar / tray (~15 MB RAM)
-zenhush --toggle       # Toggle top-bar popover / card
-zenhush --play-pause   # Play / Pause
-zenhush --next         # Next sound
-zenhush --prev         # Previous sound
-zenhush --vol-up       # Volume +5%
-zenhush --vol-down     # Volume -5%
-zenhush --mute         # Mute / Unmute
-zenhush --version      # Print version
-zenhush --quit         # Quit running instance
+zenhush --background           # Start silently in the top bar / tray (~10 MB RAM)
+zenhush --toggle               # Toggle top-bar popover or card
+zenhush --show                 # Show and focus Zenhush
+zenhush --play-pause           # Play / Pause
+zenhush --play                 # Start / resume playback (auto-starts daemon if needed)
+zenhush --pause                # Pause playback
+zenhush --next                 # Next sound
+zenhush --prev                 # Previous sound
+zenhush --vol-up               # Volume +5%
+zenhush --vol-down             # Volume -5%
+zenhush --mute                 # Toggle mute
+zenhush --install              # Install binary, desktop launcher & icon to ~/.local
+zenhush --uninstall            # Remove binary, launcher, autostart & GNOME extension
+zenhush --install-gnome-pill   # Install GNOME Top-Bar Popover extension
+zenhush --uninstall-gnome-pill # Remove GNOME Top-Bar Popover extension
+zenhush --version              # Print version
+zenhush --quit                 # Quit running instance
 ```
+
+## Architecture
+
+Zenhush splits audio playback from GPU rendering:
+
+- **Core daemon (`--daemon` / `--background`)**: Owns `cpal` audio output, procedural `synth`, streaming `symphonia` decoder thread, settings persistence (`~/.config/zenhush/settings.json`), `zbus` MPRIS2/`org.zenhush.Control` D-Bus service, and single-instance locks (`$XDG_RUNTIME_DIR`). Zero OpenGL or GUI allocations live in the daemon process.
+- **GNOME Shell Top-Bar Popover**: Thin GJS/Clutter menu talking directly to the daemon over `org.zenhush.Control`.
+- **On-Demand Card (`--ui`)**: Connects only while visible via Unix socket (`BridgeServer`/`BridgeClient`), renders pure-vector `egui` (`glow`) geometry with zero GPU SVG texture cache, and exits cleanly when dismissed.
+
+## License
+
+[MIT](LICENSE)

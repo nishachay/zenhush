@@ -117,12 +117,8 @@ fn run_ui_window() {
             .as_ref()
             .map(|p| p.is_file())
             .unwrap_or(false);
-    let gnome_hint = shortcuts::is_gnome() && !gnome_ext::is_active();
-    let init_w = 336.0_f32;
-    let mut init_h = if has_file { 346.0_f32 } else { 296.0_f32 };
-    if gnome_hint {
-        init_h += 24.0;
-    }
+    let init_w = app::CARD_W;
+    let init_h = app::ideal_window_height(has_file);
 
     let use_transparent =
         cfg!(not(target_os = "linux")) || std::env::var_os("WAYLAND_DISPLAY").is_some();
@@ -160,7 +156,7 @@ fn run_ui_window() {
         "Zenhush",
         options,
         Box::new(move |cc| {
-            let mut fonts = egui::FontDefinitions::default();
+            let mut fonts = egui::FontDefinitions::empty();
             fonts.font_data.insert(
                 "SchibstedGrotesk".to_owned(),
                 std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
@@ -302,7 +298,8 @@ fn main() {
         return;
     }
 
-    // If another instance is already running (or mid-startup), forward command and exit
+    // If a CLI control command was given, forward it to an existing daemon or cold-start
+    // the background daemon first so shortcuts like `zenhush --play` always take effect and exit.
     if let Some(cmd) = cli.command {
         if ipc::try_send_to_existing(cmd)
             || (ipc::InstanceLock::is_locked("zenhush-daemon")
@@ -313,6 +310,10 @@ fn main() {
         if matches!(cmd, ipc::RemoteCmd::Quit) {
             return;
         }
+        if spawn_background_daemon() {
+            let _ = ipc::wait_and_send_to_existing(cmd, 4000);
+        }
+        return;
     } else if ipc::try_send_to_existing(ipc::RemoteCmd::Toggle)
         || (ipc::InstanceLock::is_locked("zenhush-daemon")
             && ipc::wait_and_send_to_existing(ipc::RemoteCmd::Toggle, 4000))

@@ -15,16 +15,16 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use egui::{Color32, CornerRadius, Key, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use egui::{Color32, CornerRadius, Key, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::bridge::{BridgeClient, CoreToUi, UiCmd, UiSnapshot};
-use crate::icons::{IconCache, IconKind};
+use crate::icons::{self, IconKind};
 use crate::settings::{DockAnchor, Settings, ThemeMode, WindowMode};
 use crate::shortcuts;
 use crate::synth::Sound;
 use crate::theme::{DARK, LIGHT, Theme};
 
-const CARD_W: f32 = 330.0;
+pub const CARD_W: f32 = 330.0;
 const TIMER_CYCLE: [(u32, &str); 5] = [
     (0, "Timer · Off"),
     (25, "Timer · 25m"),
@@ -70,7 +70,6 @@ fn use_curved_transparent() -> bool {
 pub struct ZenhushUiApp {
     client: BridgeClient,
     snap: UiSnapshot,
-    icons: IconCache,
     was_focused: bool,
     suppress_hide_until: Instant,
     anchor_applied: bool,
@@ -102,7 +101,6 @@ impl ZenhushUiApp {
             elapsed_secs: 0,
             timer_minutes: settings.timer_minutes,
             timer_remaining_secs: None,
-            rms_bars: Vec::new(),
             audio_error: None,
             device_name: "System Default".to_string(),
             notice: None,
@@ -125,29 +123,17 @@ impl ZenhushUiApp {
             has_tray: true,
         };
 
-        let init_h = Self::ideal_height(
-            snap.active_file.is_some(),
-            shortcuts::is_gnome() && !snap.gnome_popover_active,
-        );
+        let init_h = ideal_window_height(snap.active_file.is_some());
 
         ZenhushUiApp {
             client,
             snap,
-            icons: IconCache::new(),
             was_focused: false,
             suppress_hide_until: Instant::now() + Duration::from_millis(450),
             anchor_applied: false,
             measured_h: init_h,
             last_sent_h: init_h,
         }
-    }
-
-    fn ideal_height(has_file: bool, gnome_hint: bool) -> f32 {
-        let mut h = if has_file { 352.0 } else { 306.0 };
-        if gnome_hint {
-            h += 24.0;
-        }
-        h
     }
 
     fn send(&self, cmd: UiCmd) {
@@ -240,9 +226,12 @@ impl ZenhushUiApp {
 
     fn apply_window_geometry(&mut self, ctx: &egui::Context) {
         let need_h = self.measured_h.clamp(260.0, 520.0);
+        let actual_h = ctx
+            .input(|i| i.viewport().inner_rect.map(|r| r.height()))
+            .unwrap_or(self.last_sent_h);
 
-        // Auto-fit window height tightly to actual measured content (top == bottom margin = 14px)
-        if (need_h - self.last_sent_h).abs() > 1.0 {
+        // Auto-fit window height tightly to actual measured content
+        if (need_h - self.last_sent_h).abs() > 0.5 || (need_h - actual_h).abs() > 1.5 {
             self.last_sent_h = need_h;
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(CARD_W, need_h)));
             if self.snap.dock_anchor != DockAnchor::Free {
@@ -406,7 +395,12 @@ impl ZenhushUiApp {
             .fill(theme.card)
             .corner_radius(card_radius)
             .stroke(Stroke::new(1.0_f32, theme.edge))
-            .inner_margin(egui::Margin::symmetric(18, 14));
+            .inner_margin(egui::Margin {
+                left: 18,
+                right: 18,
+                top: 18,
+                bottom: 14,
+            });
 
         egui::CentralPanel::default()
             .frame(frame)
@@ -415,77 +409,20 @@ impl ZenhushUiApp {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 let avail_w = ui.available_width();
 
-                // Top drag handle + discrete Pin & Close icons (zero eyebrow label or dot)
-                ui.horizontal(|ui| {
-                    ui.set_height(16.0);
-                    let drag_w = (avail_w - 52.0).max(80.0);
-                    let (_drag_rect, drag_resp) =
-                        ui.allocate_exact_size(Vec2::new(drag_w, 16.0), Sense::click_and_drag());
-                    if drag_resp.drag_started() {
-                        self.snap.dock_anchor = DockAnchor::Free;
-                        self.send(UiCmd::SetDockAnchor(DockAnchor::Free));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                    }
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(2.0, 0.0);
-                        let close_tip = if self.snap.has_tray {
-                            "Hide to top bar (Esc)"
-                        } else {
-                            "Quit Zenhush"
-                        };
-                        if icon_button(
-                            ui,
-                            &mut self.icons,
-                            theme,
-                            IconBtn {
-                                kind: IconKind::Close,
-                                size: 22.0,
-                                icon_px: 12,
-                                color: theme.subtext.gamma_multiply(0.85),
-                                tooltip: close_tip,
-                            },
-                        ) {
-                            self.close_popup(&ctx);
-                        }
-                        let pin_color = if self.snap.pinned {
-                            theme.accent_text
-                        } else {
-                            theme.subtext.gamma_multiply(0.85)
-                        };
-                        if icon_button(
-                            ui,
-                            &mut self.icons,
-                            theme,
-                            IconBtn {
-                                kind: IconKind::Pin,
-                                size: 22.0,
-                                icon_px: 12,
-                                color: pin_color,
-                                tooltip: if self.snap.pinned {
-                                    "Unpin window (P)"
-                                } else {
-                                    "Pin window open (P)"
-                                },
-                            },
-                        ) {
-                            self.snap.pinned = !self.snap.pinned;
-                            self.send(UiCmd::SetPinned(self.snap.pinned));
-                        }
-                    });
-                });
-
-                ui.add_space(2.0);
-
-                // 1. Clean Hero Header (title + subtitle + copper circle CTA)
+                // 1. Clean Hero Header (title + subtitle + copper circle CTA; left side doubles as drag handle)
                 ui.horizontal(|ui| {
                     ui.set_height(46.0);
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
                     let text_w = (avail_w - 56.0).max(80.0);
                     let full_name = self.full_title();
 
-                    let (text_rect, _) =
-                        ui.allocate_exact_size(Vec2::new(text_w, 46.0), Sense::hover());
+                    let (text_rect, drag_resp) =
+                        ui.allocate_exact_size(Vec2::new(text_w, 46.0), Sense::click_and_drag());
+                    if drag_resp.drag_started() {
+                        self.snap.dock_anchor = DockAnchor::Free;
+                        self.send(UiCmd::SetDockAnchor(DockAnchor::Free));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
                     let max_chars = ((text_w / 9.2).round() as usize).clamp(14, 34);
                     let shown_title = truncate_chars(&full_name, max_chars);
                     let sub_str = self.display_subtitle();
@@ -510,11 +447,9 @@ impl ZenhushUiApp {
                         sub_color,
                     );
                     if full_name != shown_title {
-                        ui.interact(text_rect, ui.scope_id().with("hero_tip"), Sense::hover())
-                            .on_hover_text(&full_name);
+                        let _ = drag_resp.on_hover_text(&full_name);
                     } else if let Some(ref err) = self.snap.audio_error {
-                        ui.interact(text_rect, ui.scope_id().with("hero_err"), Sense::hover())
-                            .on_hover_text(err);
+                        let _ = drag_resp.on_hover_text(err);
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -541,18 +476,14 @@ impl ZenhushUiApp {
                         } else {
                             IconKind::Play
                         };
-                        if let Some(tex) = self.icons.texture(&ctx, glyph, theme.on_accent, 16) {
-                            let nudge = if self.snap.playing { 0.0 } else { 1.5 };
-                            pp.image(
-                                tex.id(),
-                                Rect::from_center_size(
-                                    play_rect.center() + Vec2::new(nudge, 0.0),
-                                    Vec2::splat(16.0),
-                                ),
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                Color32::WHITE,
-                            );
-                        }
+                        let nudge = if self.snap.playing { 0.0 } else { 1.5 };
+                        icons::paint_icon(
+                            &pp,
+                            glyph,
+                            play_rect.center() + Vec2::new(nudge, 0.0),
+                            16.0,
+                            theme.on_accent,
+                        );
                         if play_resp
                             .on_hover_text(if self.snap.playing {
                                 "Pause focus audio (Space)"
@@ -654,14 +585,7 @@ impl ZenhushUiApp {
                     } else {
                         theme.text
                     };
-                    if let Some(tex) = self.icons.texture(&ctx, mute_kind, mute_icon_col, 14) {
-                        sp.image(
-                            tex.id(),
-                            Rect::from_center_size(mute_rect.center(), Vec2::splat(14.0)),
-                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                            Color32::WHITE,
-                        );
-                    }
+                    icons::paint_icon(&sp, mute_kind, mute_rect.center(), 14.0, mute_icon_col);
 
                     let vol_txt = if self.snap.muted {
                         "Mute".to_string()
@@ -752,19 +676,13 @@ impl ZenhushUiApp {
                             } else {
                                 theme.accent
                             };
-                            if let Some(tex) =
-                                self.icons.texture(ui.ctx(), IconKind::Music, note_col, 13)
-                            {
-                                np.image(
-                                    tex.id(),
-                                    Rect::from_center_size(
-                                        Pos2::new(n_rect.min.x + 6.5, n_rect.center().y),
-                                        Vec2::splat(13.0),
-                                    ),
-                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                    Color32::WHITE,
-                                );
-                            }
+                            icons::paint_icon(
+                                &np,
+                                IconKind::Music,
+                                Pos2::new(n_rect.min.x + 6.5, n_rect.center().y),
+                                13.0,
+                                note_col,
+                            );
                             let name_col = if n_resp.hovered() || self.snap.is_file_mode {
                                 theme.accent_text
                             } else {
@@ -790,12 +708,11 @@ impl ZenhushUiApp {
                                     ui.spacing_mut().item_spacing = Vec2::new(2.0, 0.0);
                                     if icon_button(
                                         ui,
-                                        &mut self.icons,
                                         theme,
                                         IconBtn {
                                             kind: IconKind::Close,
                                             size: remove_w,
-                                            icon_px: 12,
+                                            icon_px: 12.0,
                                             color: theme.subtext,
                                             tooltip: "Remove local track",
                                         },
@@ -804,29 +721,17 @@ impl ZenhushUiApp {
                                     }
 
                                     // Inline swap-file folder button
-                                    let (swp_rect, swp_resp) =
-                                        ui.allocate_exact_size(Vec2::splat(swap_w), Sense::click());
-                                    let swp_p = ui.painter_at(swp_rect);
-                                    if swp_resp.hovered() {
-                                        swp_p.rect_filled(
-                                            swp_rect,
-                                            CornerRadius::same(6),
-                                            theme.hover,
-                                        );
-                                    }
-                                    draw_folder_glyph(
-                                        &swp_p,
-                                        swp_rect.center(),
-                                        if swp_resp.hovered() {
-                                            theme.text
-                                        } else {
-                                            theme.subtext
+                                    if icon_button(
+                                        ui,
+                                        theme,
+                                        IconBtn {
+                                            kind: IconKind::Folder,
+                                            size: swap_w,
+                                            icon_px: 13.0,
+                                            color: theme.subtext,
+                                            tooltip: "Open another audio file… (O)",
                                         },
-                                    );
-                                    if swp_resp
-                                        .on_hover_text("Open another audio file… (O)")
-                                        .clicked()
-                                    {
+                                    ) {
                                         self.pick_local_file_async(false);
                                     }
 
@@ -844,19 +749,13 @@ impl ZenhushUiApp {
                                         IconKind::Unlock
                                     };
                                     let start_x = l_rect.center().x - lock_group_w * 0.5;
-                                    if let Some(tex) =
-                                        self.icons.texture(ui.ctx(), lock_icon, lock_fg, 11)
-                                    {
-                                        lp.image(
-                                            tex.id(),
-                                            Rect::from_center_size(
-                                                Pos2::new(start_x + 5.5, l_rect.center().y),
-                                                Vec2::splat(11.0),
-                                            ),
-                                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                            Color32::WHITE,
-                                        );
-                                    }
+                                    icons::paint_icon(
+                                        &lp,
+                                        lock_icon,
+                                        Pos2::new(start_x + 5.5, l_rect.center().y),
+                                        11.0,
+                                        lock_fg,
+                                    );
                                     lp.galley(
                                         Pos2::new(
                                             start_x + 15.0,
@@ -971,7 +870,13 @@ impl ZenhushUiApp {
                         });
                         let total_w = 14.0 + 6.0 + g.rect.width();
                         let sx = open_rect.center().x - total_w * 0.5;
-                        draw_folder_glyph(&op, Pos2::new(sx + 6.0, open_rect.center().y), fg);
+                        icons::paint_icon(
+                            &op,
+                            IconKind::Folder,
+                            Pos2::new(sx + 6.0, open_rect.center().y),
+                            13.0,
+                            fg,
+                        );
                         op.galley(
                             Pos2::new(sx + 18.0, open_rect.center().y - g.rect.height() * 0.5),
                             g,
@@ -1028,22 +933,12 @@ impl ZenhushUiApp {
                     if t_resp.hovered() {
                         tp.rect_filled(t_rect, CornerRadius::same(7), theme.hover);
                     }
-                    let tc = Pos2::new(t_rect.min.x + 9.0, t_rect.center().y + 0.5);
-                    tp.circle_stroke(tc, 4.5, Stroke::new(1.3_f32, t_fg));
-                    tp.line_segment(
-                        [tc, Pos2::new(tc.x, tc.y - 2.3)],
-                        Stroke::new(1.3_f32, t_fg),
-                    );
-                    tp.line_segment(
-                        [tc, Pos2::new(tc.x + 2.0, tc.y + 1.0)],
-                        Stroke::new(1.3_f32, t_fg),
-                    );
-                    tp.line_segment(
-                        [
-                            Pos2::new(tc.x - 1.8, tc.y - 6.0),
-                            Pos2::new(tc.x + 1.8, tc.y - 6.0),
-                        ],
-                        Stroke::new(1.3_f32, t_fg),
+                    icons::paint_icon(
+                        &tp,
+                        IconKind::Clock,
+                        Pos2::new(t_rect.min.x + 9.0, t_rect.center().y),
+                        12.0,
+                        t_fg,
                     );
                     tp.galley(
                         Pos2::new(
@@ -1187,18 +1082,14 @@ impl ZenhushUiApp {
                     });
                 });
 
-                if shortcuts::is_gnome() && !self.snap.gnome_popover_active {
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new("Log out & back in once for top-bar popover")
-                            .font(semibold_font(11.0))
-                            .color(theme.subtext),
-                    );
-                }
                 let ch = (ui.cursor().top() - start_y).max(160.0);
-                self.measured_h = (ch + 30.0).ceil();
+                self.measured_h = (ch + 34.0).ceil();
             });
     }
+}
+
+pub fn ideal_window_height(has_file: bool) -> f32 {
+    if has_file { 342.0 } else { 338.0 }
 }
 
 impl eframe::App for ZenhushUiApp {
@@ -1225,8 +1116,8 @@ impl eframe::App for ZenhushUiApp {
         self.render_card(ui, theme);
         self.apply_window_geometry(&ctx);
 
-        if self.snap.playing || self.snap.timer_remaining_secs.is_some() || self.snap.picking_file {
-            ctx.request_repaint_after(Duration::from_millis(250));
+        if self.snap.timer_remaining_secs.is_some() || self.snap.picking_file {
+            ctx.request_repaint_after(Duration::from_secs(1));
         } else {
             ctx.request_repaint_after(Duration::from_secs(5));
         }
@@ -1254,12 +1145,12 @@ impl eframe::App for ZenhushUiApp {
 struct IconBtn<'a> {
     kind: IconKind,
     size: f32,
-    icon_px: u32,
+    icon_px: f32,
     color: Color32,
     tooltip: &'a str,
 }
 
-fn icon_button(ui: &mut egui::Ui, icons: &mut IconCache, theme: Theme, spec: IconBtn<'_>) -> bool {
+fn icon_button(ui: &mut egui::Ui, theme: Theme, spec: IconBtn<'_>) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(spec.size), Sense::click());
     let bg = if resp.is_pointer_button_down_on() {
         theme.pressed.gamma_multiply(0.35)
@@ -1280,30 +1171,13 @@ fn icon_button(ui: &mut egui::Ui, icons: &mut IconCache, theme: Theme, spec: Ico
             egui::StrokeKind::Inside,
         );
     }
-    if let Some(tex) = icons.texture(ui.ctx(), spec.kind, spec.color, spec.icon_px) {
-        p.image(
-            tex.id(),
-            Rect::from_center_size(rect.center(), Vec2::splat(spec.icon_px as f32)),
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
-    }
+    let fg = if resp.hovered() {
+        theme.text
+    } else {
+        spec.color
+    };
+    icons::paint_icon(&p, spec.kind, rect.center(), spec.icon_px, fg);
     resp.on_hover_text(spec.tooltip).clicked()
-}
-
-fn draw_folder_glyph(p: &egui::Painter, center: Pos2, fg: Color32) {
-    let fx = center.x - 5.25;
-    let fy = center.y - 4.5;
-    p.rect_stroke(
-        Rect::from_min_size(Pos2::new(fx, fy + 2.0), Vec2::new(10.5, 7.2)),
-        CornerRadius::same(2),
-        Stroke::new(1.25_f32, fg),
-        egui::StrokeKind::Middle,
-    );
-    p.line_segment(
-        [Pos2::new(fx + 0.5, fy + 2.0), Pos2::new(fx + 4.5, fy + 0.5)],
-        Stroke::new(1.25_f32, fg),
-    );
 }
 
 fn draw_console_divider(ui: &mut egui::Ui, width: f32, edge: Color32) {

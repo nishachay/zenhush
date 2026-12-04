@@ -1,6 +1,6 @@
 [package]
 name = "zenhush"
-version = "1.4.0"
+version = "1.4.1"
 edition = "2024"
 description = "Zenhush — lightweight top-bar & notch focus audio machine (live stereo soundscapes, atmosphere layering, locked local tracks)"
 license = "MIT"
@@ -13,13 +13,13 @@ path = "src/main.rs"
 # Audio output (cross-platform: ALSA/PipeWire/PulseAudio, WASAPI, CoreAudio)
 cpal = "0.18"
 # Immediate-mode UI (glow backend only — avoids heavy wgpu/Vulkan RAM overhead)
-eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11"] }
 egui = "0.38"
 # File decoding: wav, mp3, flac, ogg, m4a
 symphonia = { version = "0.6", features = ["mp3", "flac", "ogg", "wav", "isomp4", "aac"] }
 # Random numbers for procedural noise & textures
 rand = "0.10"
-# Lock-free ring buffers (decoder -> audio callback -> UI visualizer)
+# Lock-free ring buffer (streaming file decoder -> audio callback)
 rtrb = "0.4"
 # Settings & local track library persistence
 serde = { version = "1", features = ["derive"] }
@@ -27,10 +27,8 @@ serde_json = "1"
 dirs = "7"
 # Native file picker
 rfd = "0.18"
-# PNG decoding/encoding for icons and dynamic tray icon badges
+# PNG decoding for app & fallback tray icon
 image = { version = "0.25", default-features = false, features = ["png"] }
-# Lucide SVG icon rasterizer
-resvg = { version = "0.50", default-features = false }
 # Cross-platform global hotkeys (X11, macOS, Windows; Wayland uses IPC + portal/gsettings)
 global-hotkey = "0.11"
 

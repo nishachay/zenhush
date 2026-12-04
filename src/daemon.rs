@@ -9,7 +9,6 @@
 //! spawned at all. On other desktops (macOS/Windows/KDE) or before extension
 //! activation, falls back seamlessly to the lightweight on-demand `--ui` card.
 
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Arc;
@@ -29,8 +28,6 @@ use crate::shortcuts::{self, GlobalAction, ShortcutManager};
 use crate::synth::{DEFAULT_DEPTH, DEFAULT_RUMBLE, DEFAULT_VOLUME, FileTone, Sound};
 use crate::tray::{Tray, TrayEvent, TrayState};
 
-const BAR_COUNT: usize = 8;
-const IDLE_BARS: [f32; BAR_COUNT] = [0.35, 0.60, 0.80, 0.55, 0.90, 0.65, 0.45, 0.30];
 const TIMER_CYCLE: [u32; 5] = [0, 25, 45, 60, 90];
 
 fn truncate_chars(s: &str, max: usize) -> String {
@@ -188,13 +185,10 @@ pub fn run_daemon(open_ui_on_start: bool) {
         gnome_popover_active,
         global_shortcut_toggle: settings.global_shortcut_toggle,
         global_shortcut_play: settings.global_shortcut_play,
-        rms_history: VecDeque::with_capacity(32),
-        bar_heights: IDLE_BARS,
         notice,
         notice_until: None,
         missing_locked_file,
         last_pushed_snap: None,
-        last_rms_push: Instant::now(),
     };
 
     if core.timer_minutes > 0 {
@@ -238,17 +232,11 @@ pub fn run_daemon(open_ui_on_start: bool) {
             .as_ref()
             .map(|b| b.has_client())
             .unwrap_or(false);
-        if ui_connected {
-            core.ui_was_connected = true;
-            core.push_snapshot_if_needed();
-            if core.playing || core.timer_end.is_some() || core.notice_until.is_some() {
-                core.wake.wait_timeout(Duration::from_millis(160));
-            } else {
-                // Zero busy-polling even while fallback UI is visible and paused
-                core.wake.wait();
-            }
-        } else {
-            if core.ui_was_connected {
+        if let Some(wait) = core.idle_wait_duration() {
+            if ui_connected {
+                core.ui_was_connected = true;
+                core.push_snapshot_if_needed();
+            } else if core.ui_was_connected {
                 core.ui_was_connected = false;
                 core.last_pushed_snap = None;
                 if let Some(mut child) = core.ui_child.take() {
@@ -261,12 +249,26 @@ pub fn run_daemon(open_ui_on_start: bool) {
                     break;
                 }
             }
-            if core.playing || core.timer_end.is_some() || core.notice_until.is_some() {
-                core.wake.wait_timeout(Duration::from_millis(500));
-            } else {
-                // True 0% idle CPU when paused; immune to zbus park stealing
-                core.wake.wait();
+            core.wake.wait_timeout(wait);
+        } else {
+            if ui_connected {
+                core.ui_was_connected = true;
+                core.push_snapshot_if_needed();
+            } else if core.ui_was_connected {
+                core.ui_was_connected = false;
+                core.last_pushed_snap = None;
+                if let Some(mut child) = core.ui_child.take() {
+                    thread::spawn(move || {
+                        let _ = child.wait();
+                    });
+                }
+                if core.tray.is_none() && !core.gnome_popover_active {
+                    core.running = false;
+                    break;
+                }
             }
+            // True 0% idle CPU when paused; wakes immediately on IPC/D-Bus/tray/hotkey
+            core.wake.wait();
         }
     }
 
@@ -334,13 +336,10 @@ struct Core {
     global_shortcut_toggle: String,
     global_shortcut_play: String,
 
-    rms_history: VecDeque<f32>,
-    bar_heights: [f32; BAR_COUNT],
     notice: Option<(String, bool)>,
     notice_until: Option<Instant>,
     missing_locked_file: Option<PathBuf>,
     last_pushed_snap: Option<UiSnapshot>,
-    last_rms_push: Instant,
 }
 
 impl Core {
@@ -785,23 +784,25 @@ impl Core {
                 }
             }
         }
+    }
 
-        for v in self.audio.drain_rms() {
-            if self.rms_history.len() == 32 {
-                self.rms_history.pop_front();
-            }
-            self.rms_history.push_back(v);
+    fn idle_wait_duration(&self) -> Option<Duration> {
+        if let Some(end) = self.timer_end {
+            let rem = end.saturating_duration_since(Instant::now());
+            return Some(if rem <= Duration::from_secs(4) {
+                Duration::from_millis(80)
+            } else {
+                Duration::from_secs(1)
+            });
         }
-
-        if self.playing && !self.reduce_motion && !self.rms_history.is_empty() && self.ui_is_open()
-        {
-            let len = self.rms_history.len();
-            for i in 0..BAR_COUNT {
-                let idx = len.saturating_sub(BAR_COUNT - i);
-                let target = self.rms_history.get(idx).copied().unwrap_or(0.14);
-                self.bar_heights[i] += (target - self.bar_heights[i]) * 0.42;
-            }
+        if self.notice_until.is_some() {
+            return Some(Duration::from_millis(500));
         }
+        if self.playing {
+            // Align with AudioEngine's 4-second device hotplug poll instead of sub-second polling
+            return Some(Duration::from_secs(4));
+        }
+        None
     }
 
     fn process_ipc(&mut self) {
@@ -1257,7 +1258,6 @@ impl Core {
             elapsed_secs: self.elapsed.as_secs(),
             timer_minutes: self.timer_minutes,
             timer_remaining_secs: self.timer_remaining.map(|d| d.as_secs()),
-            rms_bars: self.bar_heights.to_vec(),
             audio_error: self.audio.audio_error(),
             device_name: self.audio.device_name().to_string(),
             notice: self.notice.clone(),
@@ -1285,41 +1285,15 @@ impl Core {
         let Some(ref b) = self.bridge else {
             return;
         };
-        let next = self.build_snapshot();
-        let should_push = match &self.last_pushed_snap {
-            None => true,
-            Some(prev) => {
-                // Compare everything except rms_bars cleanly; throttle rms-only updates
-                let mut prev_no_rms = prev.clone();
-                prev_no_rms.rms_bars.clear();
-                let mut next_no_rms = next.clone();
-                next_no_rms.rms_bars.clear();
-                // Ignore pure elapsed_secs increments if paused
-                if !next.playing {
-                    prev_no_rms.elapsed_secs = next_no_rms.elapsed_secs;
-                }
-                if prev_no_rms != next_no_rms {
-                    true
-                } else if self.playing
-                    && !self.reduce_motion
-                    && self.last_rms_push.elapsed() >= Duration::from_millis(160)
-                {
-                    let max_delta = prev
-                        .rms_bars
-                        .iter()
-                        .zip(&next.rms_bars)
-                        .map(|(a, b)| (a - b).abs())
-                        .fold(0.0f32, f32::max);
-                    max_delta > 0.02
-                } else {
-                    false
-                }
+        let mut next = self.build_snapshot();
+        // Compare semantic UI state cleanly; elapsed_secs isn't shown so ignore ticks when unchanged
+        if let Some(prev) = &self.last_pushed_snap {
+            next.elapsed_secs = prev.elapsed_secs;
+            if *prev == next {
+                return;
             }
-        };
-        if should_push {
-            self.last_rms_push = Instant::now();
-            self.last_pushed_snap = Some(next.clone());
-            b.send(&CoreToUi::Snapshot(Box::new(next)));
         }
+        self.last_pushed_snap = Some(next.clone());
+        b.send(&CoreToUi::Snapshot(Box::new(next)));
     }
 }

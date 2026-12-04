@@ -196,7 +196,7 @@ pub fn print_help() {
         "Zenhush {} — lightweight focus audio machine\n\n\
         Usage: zenhush [OPTIONS]\n\n\
         Options:\n\
-          -b, --background           Start silently in the top bar / tray (~15 MB RAM)\n\
+          -b, --background           Start silently in the top bar / tray (~10 MB RAM)\n\
           -t, --toggle               Toggle popup visibility (wakes running instance)\n\
               --show                 Show and focus Zenhush\n\
           -p, --play-pause           Toggle playback\n\

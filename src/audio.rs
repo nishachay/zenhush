@@ -42,7 +42,6 @@ pub struct AudioEngine {
     last_device_poll: Instant,
     rebuild_backoff_secs: u64,
     cmd_tx: Sender<AudioCmd>,
-    rms_rx: rtrb::Consumer<f32>,
     pause_fade_done: Arc<AtomicBool>,
 
     // Authoritative settings (used to rebuild stream identically on device hotplug)
@@ -64,7 +63,6 @@ pub struct AudioEngine {
 
 impl AudioEngine {
     pub fn new() -> Self {
-        let (rms_tx, rms_rx) = rtrb::RingBuffer::new(256);
         let (cmd_tx, cmd_rx) = channel::<AudioCmd>();
         let error = Arc::new(Mutex::new(None));
         let pause_fade_done = Arc::new(AtomicBool::new(false));
@@ -77,7 +75,6 @@ impl AudioEngine {
             last_device_poll: Instant::now(),
             rebuild_backoff_secs: 4,
             cmd_tx,
-            rms_rx,
             pause_fade_done,
             sound: Sound::Brown,
             is_file: false,
@@ -94,7 +91,7 @@ impl AudioEngine {
             error: error.clone(),
         };
 
-        if let Err(e) = engine.build_stream(rms_tx, cmd_rx, error)
+        if let Err(e) = engine.build_stream(cmd_rx, error)
             && let Ok(mut slot) = engine.error.lock()
         {
             *slot = Some(e);
@@ -114,7 +111,6 @@ impl AudioEngine {
 
     fn build_stream(
         &mut self,
-        mut rms_tx: rtrb::Producer<f32>,
         cmd_rx: Receiver<AudioCmd>,
         error: Arc<Mutex<Option<String>>>,
     ) -> Result<(), String> {
@@ -227,10 +223,6 @@ impl AudioEngine {
                         active = false;
                         pause_done_flag.store(true, Ordering::Release);
                     }
-
-                    for v in synth.drain_rms() {
-                        let _ = rms_tx.push(v);
-                    }
                 },
                 move |err| {
                     let _ = err;
@@ -259,12 +251,10 @@ impl AudioEngine {
     }
 
     fn rebuild_stream(&mut self) -> bool {
-        let (rms_tx, rms_rx) = rtrb::RingBuffer::new(256);
         let (cmd_tx, cmd_rx) = channel::<AudioCmd>();
-        self.rms_rx = rms_rx;
         self.cmd_tx = cmd_tx;
         let err = self.error.clone();
-        match self.build_stream(rms_tx, cmd_rx, err) {
+        match self.build_stream(cmd_rx, err) {
             Ok(()) => true,
             Err(e) => {
                 if let Ok(mut slot) = self.error.lock() {
@@ -351,14 +341,6 @@ impl AudioEngine {
 
     pub fn audio_error(&self) -> Option<String> {
         self.error.lock().ok().and_then(|g| g.clone())
-    }
-
-    pub fn drain_rms(&mut self) -> Vec<f32> {
-        let mut out = Vec::new();
-        while let Ok(v) = self.rms_rx.pop() {
-            out.push(v);
-        }
-        out
     }
 
     pub fn has_loaded_source(&self) -> bool {
