@@ -16,14 +16,14 @@ mod linux {
     use zbus::{Connection, OwnedVariant};
 
     const UUID: &str = "zenhush@zenhush.app";
-    const EXT_VERSION: u32 = 11;
+    const EXT_VERSION: u32 = 12;
 
     const METADATA_JSON: &str = r#"{
   "uuid": "zenhush@zenhush.app",
   "name": "Zenhush",
   "description": "Minimal focus audio player directly in your GNOME top bar.",
   "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
-  "version": 11
+  "version": 12
 }
 "#;
 
@@ -71,13 +71,16 @@ mod linux {
   color: #F6D5AC;
 }
 
-/* Single outer popover silhouette (high specificity beats Yaru/Adwaita .popup-menu-content box) */
+/* Single outer popover silhouette (high specificity beats Yaru/Adwaita .popup-menu-boxpointer) */
+.popup-menu-boxpointer.zenhush-menu-shell,
 .zenhush-menu-shell {
   -arrow-background-color: #171412;
   -arrow-border-color: rgba(255, 244, 230, 0.11);
   -arrow-border-width: 1px;
   -arrow-border-radius: 16px;
 }
+.popup-menu-boxpointer.zenhush-menu-shell .zenhush-menu-box.popup-menu-content,
+.popup-menu-boxpointer.zenhush-menu-shell .popup-menu-content,
 .zenhush-menu-shell .zenhush-menu-box.popup-menu-content,
 .zenhush-menu-shell .popup-menu-content,
 .zenhush-menu-box {
@@ -1447,14 +1450,16 @@ export default class ZenhushTopBarExtension extends Extension {
             .unwrap_or(0)
     }
 
-    async fn shell_extensions_owned(conn: &Connection) -> bool {
+    async fn gnome_shell_running(conn: &Connection) -> bool {
+        // GNOME Shell always owns org.gnome.Shell when running, whereas
+        // org.gnome.Shell.Extensions is D-Bus-activated on demand on Ubuntu/GNOME 45+.
         let Ok(msg) = conn
             .call_method(
                 Some("org.freedesktop.DBus"),
                 "/org/freedesktop/DBus",
                 Some("org.freedesktop.DBus"),
                 "NameHasOwner",
-                &("org.gnome.Shell.Extensions",),
+                &("org.gnome.Shell",),
             )
             .await
         else {
@@ -1463,10 +1468,10 @@ export default class ZenhushTopBarExtension extends Extension {
         msg.body().deserialize::<bool>().unwrap_or(false)
     }
 
-    pub fn is_active() -> bool {
-        let info = dbus_block_on(async {
+    fn running_extension_info() -> Option<HashMap<String, OwnedVariant>> {
+        dbus_block_on(async {
             let conn = Connection::session().await.ok()?;
-            if !shell_extensions_owned(&conn).await {
+            if !gnome_shell_running(&conn).await {
                 return None;
             }
             let msg = conn
@@ -1483,19 +1488,22 @@ export default class ZenhushTopBarExtension extends Extension {
                 .deserialize::<HashMap<String, OwnedVariant>>()
                 .ok()
         })
-        .flatten();
-        let Some(info) = info else {
+        .flatten()
+    }
+
+    fn info_u32(info: &HashMap<String, OwnedVariant>, key: &str) -> Option<u32> {
+        let val = info.get(key)?;
+        if let Ok(n) = f64::try_from(val.clone()) {
+            return Some(n.round() as u32);
+        }
+        i32::try_from(val.clone()).ok().map(|n| n.max(0) as u32)
+    }
+
+    pub fn is_active() -> bool {
+        let Some(info) = running_extension_info() else {
             return false;
         };
-        if let Some(state_val) = info.get("state") {
-            if let Ok(state) = f64::try_from(state_val.clone()) {
-                return (state - 1.0).abs() < 0.01;
-            }
-            if let Ok(state) = i32::try_from(state_val.clone()) {
-                return state == 1;
-            }
-        }
-        false
+        info_u32(&info, "state") == Some(1)
     }
 
     pub fn ensure_installed_and_enabled() {
@@ -1548,20 +1556,11 @@ export default class ZenhushTopBarExtension extends Extension {
         ensure_gsettings_enabled();
         let outcome = dbus_block_on(async {
             let conn = Connection::session().await.ok()?;
-            if !shell_extensions_owned(&conn).await {
+            if !gnome_shell_running(&conn).await {
                 // Avoid auto-activating org.gnome.Shell.Extensions (gjs/portals)
                 // when GNOME Shell isn't running; gsettings already registered it.
                 return Some((false, false));
             }
-            let _ = conn
-                .call_method(
-                    Some("org.gnome.Shell.Extensions"),
-                    "/org/gnome/Shell/Extensions",
-                    Some("org.gnome.Shell.Extensions"),
-                    "ReloadExtension",
-                    &(UUID,),
-                )
-                .await;
             let reply = conn
                 .call_method(
                     Some("org.gnome.Shell.Extensions"),
@@ -1598,8 +1597,18 @@ export default class ZenhushTopBarExtension extends Extension {
         fs::write(dir.join("zenhush-symbolic.svg"), SYMBOLIC_SVG).map_err(|e| e.to_string())?;
 
         let enabled = enable_extension_dbus();
-        if enabled && is_active() {
+        let info = running_extension_info();
+        let active = info
+            .as_ref()
+            .and_then(|i| info_u32(i, "state"))
+            .is_some_and(|s| s == 1);
+        let live_ver = info.as_ref().and_then(|i| info_u32(i, "version"));
+        if enabled && active && live_ver == Some(EXT_VERSION) {
             Ok("GNOME Top-Bar Popover active right in your top bar!".to_string())
+        } else if let Some(v) = live_ver.filter(|v| *v != EXT_VERSION) {
+            Ok(format!(
+                "Installed GNOME Top-Bar Popover v{EXT_VERSION} (v{v} still cached in GNOME Shell — log out & back in once to load v{EXT_VERSION})"
+            ))
         } else {
             Ok("Installed GNOME Top-Bar Popover (log out & back in once to activate)".to_string())
         }

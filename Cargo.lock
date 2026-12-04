@@ -4038,7 +4038,7 @@ dependencies = [
 
 [[package]]
 name = "zenhush"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "cpal",
  "dirs",
