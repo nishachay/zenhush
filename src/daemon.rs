@@ -12,9 +12,9 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -26,7 +26,7 @@ use crate::ipc::{IpcServer, RemoteCmd, WakeSignal};
 use crate::mpris::{MprisCmd, MprisServer, MprisState};
 use crate::settings::{self, DockAnchor, LocalTrack, Settings, ThemeMode, WindowMode};
 use crate::shortcuts::{self, GlobalAction, ShortcutManager};
-use crate::synth::{FileTone, Sound, DEFAULT_DEPTH, DEFAULT_RUMBLE, DEFAULT_VOLUME};
+use crate::synth::{DEFAULT_DEPTH, DEFAULT_RUMBLE, DEFAULT_VOLUME, FileTone, Sound};
 use crate::tray::{Tray, TrayEvent, TrayState};
 
 const BAR_COUNT: usize = 8;
@@ -80,24 +80,24 @@ pub fn run_daemon(open_ui_on_start: bool) {
     audio.set_layer_mix(settings.layer_mix);
     audio.set_file_tone(settings.file_tone);
 
-    if let Some(ref locked) = settings.locked_default_file {
-        if !settings.local_tracks.iter().any(|t| &t.path == locked) {
-            let title = locked
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Audio Track".to_string());
-            let dur = filemode::probe_file(locked)
-                .ok()
-                .and_then(|p| p.duration_secs);
-            settings.local_tracks.insert(
-                0,
-                LocalTrack {
-                    path: locked.clone(),
-                    title,
-                    duration_secs: dur,
-                },
-            );
-        }
+    if let Some(ref locked) = settings.locked_default_file
+        && !settings.local_tracks.iter().any(|t| &t.path == locked)
+    {
+        let title = locked
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Audio Track".to_string());
+        let dur = filemode::probe_file(locked)
+            .ok()
+            .and_then(|p| p.duration_secs);
+        settings.local_tracks.insert(
+            0,
+            LocalTrack {
+                path: locked.clone(),
+                title,
+                duration_secs: dur,
+            },
+        );
     }
 
     let mut is_file_mode = false;
@@ -116,12 +116,11 @@ pub fn run_daemon(open_ui_on_start: bool) {
                 true,
             ));
         }
-    } else if settings.active_is_file {
-        if let Some(ref p) = settings.active_file {
-            if p.is_file() {
-                is_file_mode = true;
-            }
-        }
+    } else if settings.active_is_file
+        && let Some(ref p) = settings.active_file
+        && p.is_file()
+    {
+        is_file_mode = true;
     }
 
     let active_sound_idx = Sound::ALL
@@ -433,10 +432,10 @@ impl Core {
     }
 
     fn reap_ui_child(&mut self) {
-        if let Some(child) = &mut self.ui_child {
-            if let Ok(Some(_)) = child.try_wait() {
-                self.ui_child = None;
-            }
+        if let Some(child) = &mut self.ui_child
+            && let Ok(Some(_)) = child.try_wait()
+        {
+            self.ui_child = None;
         }
     }
 
@@ -480,11 +479,11 @@ impl Core {
         if !self.gnome_popover_active && gnome_ext::is_active() {
             self.gnome_popover_active = true;
         }
-        if self.gnome_popover_active {
-            if let Some(ref mpris) = self.mpris {
-                mpris.emit_toggle_popover();
-                return;
-            }
+        if self.gnome_popover_active
+            && let Some(ref mpris) = self.mpris
+        {
+            mpris.emit_toggle_popover();
+            return;
         }
         self.toggle_ui(activation_token);
     }
@@ -745,10 +744,10 @@ impl Core {
     }
 
     fn resume_timer(&mut self) {
-        if let Some(rem) = self.timer_remaining {
-            if rem.as_millis() > 0 {
-                self.timer_end = Some(Instant::now() + rem);
-            }
+        if let Some(rem) = self.timer_remaining
+            && rem.as_millis() > 0
+        {
+            self.timer_end = Some(Instant::now() + rem);
         }
     }
 
@@ -757,11 +756,11 @@ impl Core {
         let dt = now.duration_since(self.last_tick);
         self.last_tick = now;
 
-        if let Some(until) = self.notice_until {
-            if now >= until {
-                self.notice = None;
-                self.notice_until = None;
-            }
+        if let Some(until) = self.notice_until
+            && now >= until
+        {
+            self.notice = None;
+            self.notice_until = None;
         }
 
         if self.playing {
@@ -951,6 +950,11 @@ impl Core {
                     self.save_settings();
                 }
                 MprisCmd::CycleTimer => self.cycle_timer(),
+                MprisCmd::SetTimer(m) => {
+                    self.timer_minutes = m;
+                    self.arm_timer();
+                    self.save_settings();
+                }
                 MprisCmd::ToggleAutostart => {
                     let target = !self.autostart_enabled;
                     if shortcuts::set_autostart(target).is_ok() {

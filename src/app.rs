@@ -22,7 +22,7 @@ use crate::icons::{IconCache, IconKind};
 use crate::settings::{DockAnchor, Settings, ThemeMode, WindowMode};
 use crate::shortcuts;
 use crate::synth::Sound;
-use crate::theme::{Theme, DARK, LIGHT};
+use crate::theme::{DARK, LIGHT, Theme};
 
 const CARD_W: f32 = 330.0;
 const TIMER_CYCLE: [(u32, &str); 5] = [
@@ -32,6 +32,7 @@ const TIMER_CYCLE: [(u32, &str); 5] = [
     (60, "Timer · 60m"),
     (90, "Timer · 90m"),
 ];
+const TIMER_PRESETS: [(u32, &str); 4] = [(0, "Off"), (25, "25m"), (45, "45m"), (60, "60m")];
 
 fn bold_font(size: f32) -> egui::FontId {
     egui::FontId::new(size, egui::FontFamily::Name("SchibstedGroteskBold".into()))
@@ -249,19 +250,19 @@ impl ZenhushUiApp {
             }
         }
 
-        if !self.anchor_applied {
-            if let Some(mon) = ctx.input(|i| i.viewport().monitor_size) {
-                let w = CARD_W;
-                let pos = match self.snap.dock_anchor {
-                    DockAnchor::TopCenter => Some(Pos2::new(((mon.x - w) * 0.5).max(8.0), 36.0)),
-                    DockAnchor::TopRight => Some(Pos2::new((mon.x - w - 16.0).max(8.0), 36.0)),
-                    DockAnchor::Free => self.snap.saved_pos.map(|[x, y]| Pos2::new(x, y)),
-                };
-                if let Some(p) = pos {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(p));
-                }
-                self.anchor_applied = true;
+        if !self.anchor_applied
+            && let Some(mon) = ctx.input(|i| i.viewport().monitor_size)
+        {
+            let w = CARD_W;
+            let pos = match self.snap.dock_anchor {
+                DockAnchor::TopCenter => Some(Pos2::new(((mon.x - w) * 0.5).max(8.0), 36.0)),
+                DockAnchor::TopRight => Some(Pos2::new((mon.x - w - 16.0).max(8.0), 36.0)),
+                DockAnchor::Free => self.snap.saved_pos.map(|[x, y]| Pos2::new(x, y)),
+            };
+            if let Some(p) = pos {
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(p));
             }
+            self.anchor_applied = true;
         }
     }
 
@@ -277,7 +278,7 @@ impl ZenhushUiApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.wants_keyboard_input() {
+        if ctx.egui_wants_keyboard_input() {
             return;
         }
         let mut actions: Vec<i32> = Vec::new();
@@ -385,11 +386,8 @@ impl ZenhushUiApp {
     fn handle_dropped_files(&self, ctx: &egui::Context) {
         let mut dropped: Option<PathBuf> = None;
         ctx.input(|i| {
-            for f in &i.raw.dropped_files {
-                if let Some(p) = &f.path {
-                    dropped = Some(p.clone());
-                    break;
-                }
+            if let Some(f) = i.raw.dropped_files.first() {
+                dropped = Some(f.path().to_path_buf());
             }
         });
         if let Some(path) = dropped {
@@ -401,598 +399,41 @@ impl ZenhushUiApp {
         }
     }
 
-    fn render_card(&mut self, ctx: &egui::Context, theme: Theme) {
+    fn render_card(&mut self, parent_ui: &mut egui::Ui, theme: Theme) {
+        let ctx = parent_ui.ctx().clone();
         let card_radius = if use_curved_transparent() { 16.0 } else { 0.0 };
         let frame = egui::Frame::default()
             .fill(theme.card)
             .corner_radius(card_radius)
             .stroke(Stroke::new(1.0_f32, theme.edge))
-            .inner_margin(egui::Margin::symmetric(18, 16));
+            .inner_margin(egui::Margin::symmetric(18, 14));
 
-        egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-            let start_y = ui.cursor().top();
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            let avail_w = ui.available_width();
-
-            // 1. Open Hero Header (no card border; drag area spans eyebrow + window controls)
-            ui.horizontal(|ui| {
-                ui.set_height(18.0);
-                let drag_w = (avail_w - 56.0).max(80.0);
-                let (drag_rect, drag_resp) =
-                    ui.allocate_exact_size(Vec2::new(drag_w, 18.0), Sense::click_and_drag());
-                if drag_resp.drag_started() {
-                    self.snap.dock_anchor = DockAnchor::Free;
-                    self.send(UiCmd::SetDockAnchor(DockAnchor::Free));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                }
-                let dp = ui.painter_at(drag_rect);
-                let dot_col = if self.snap.playing {
-                    theme.accent
-                } else {
-                    theme.subtext.gamma_multiply(0.55)
-                };
-                dp.circle_filled(
-                    Pos2::new(drag_rect.min.x + 3.0, drag_rect.center().y),
-                    3.0,
-                    dot_col,
-                );
-                let eyebrow_txt = if self.snap.playing {
-                    "PLAYING"
-                } else if self.snap.has_played {
-                    "PAUSED"
-                } else {
-                    "READY"
-                };
-                dp.text(
-                    Pos2::new(drag_rect.min.x + 12.0, drag_rect.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    eyebrow_txt,
-                    bold_font(10.0),
-                    theme.subtext,
-                );
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(2.0, 0.0);
-                    let close_tip = if self.snap.has_tray {
-                        "Hide to top bar (Esc)"
-                    } else {
-                        "Quit Zenhush"
-                    };
-                    if icon_button(
-                        ui,
-                        &mut self.icons,
-                        theme,
-                        IconBtn {
-                            kind: IconKind::Close,
-                            size: 24.0,
-                            icon_px: 12,
-                            color: theme.subtext,
-                            tooltip: close_tip,
-                        },
-                    ) {
-                        self.close_popup(ctx);
-                    }
-                    let pin_color = if self.snap.pinned {
-                        theme.accent_text
-                    } else {
-                        theme.subtext
-                    };
-                    if icon_button(
-                        ui,
-                        &mut self.icons,
-                        theme,
-                        IconBtn {
-                            kind: IconKind::Pin,
-                            size: 24.0,
-                            icon_px: 12,
-                            color: pin_color,
-                            tooltip: if self.snap.pinned {
-                                "Unpin window (P)"
-                            } else {
-                                "Pin window open (P)"
-                            },
-                        },
-                    ) {
-                        self.snap.pinned = !self.snap.pinned;
-                        self.send(UiCmd::SetPinned(self.snap.pinned));
-                    }
-                });
-            });
-
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.set_height(46.0);
+        egui::CentralPanel::default()
+            .frame(frame)
+            .show(parent_ui, |ui| {
+                let start_y = ui.cursor().top();
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                let text_w = (avail_w - 56.0).max(80.0);
-                let full_name = self.full_title();
+                let avail_w = ui.available_width();
 
-                let (text_rect, _) =
-                    ui.allocate_exact_size(Vec2::new(text_w, 46.0), Sense::hover());
-                let max_chars = ((text_w / 9.2).round() as usize).clamp(14, 34);
-                let shown_title = truncate_chars(&full_name, max_chars);
-                let sub_str = self.display_subtitle();
-                let sub_color = if self.snap.audio_error.is_some() {
-                    theme.accent_text
-                } else {
-                    theme.subtext
-                };
-                let tp = ui.painter_at(text_rect);
-                tp.text(
-                    Pos2::new(text_rect.min.x, text_rect.min.y + 13.0),
-                    egui::Align2::LEFT_CENTER,
-                    &shown_title,
-                    bold_font(16.5),
-                    theme.text,
-                );
-                tp.text(
-                    Pos2::new(text_rect.min.x, text_rect.min.y + 34.0),
-                    egui::Align2::LEFT_CENTER,
-                    &sub_str,
-                    semibold_font(12.0),
-                    sub_color,
-                );
-                if full_name != shown_title {
-                    ui.interact(text_rect, ui.id().with("hero_tip"), Sense::hover())
-                        .on_hover_text(&full_name);
-                } else if let Some(ref err) = self.snap.audio_error {
-                    ui.interact(text_rect, ui.id().with("hero_err"), Sense::hover())
-                        .on_hover_text(err);
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (play_rect, play_resp) =
-                        ui.allocate_exact_size(Vec2::splat(44.0), Sense::click());
-                    let pp = ui.painter_at(play_rect);
-                    let fill = if play_resp.is_pointer_button_down_on() {
-                        theme.pressed
-                    } else if play_resp.hovered() {
-                        theme.accent.gamma_multiply(0.92)
-                    } else {
-                        theme.accent
-                    };
-                    pp.circle_filled(play_rect.center(), 22.0, fill);
-                    if play_resp.has_focus() {
-                        pp.circle_stroke(
-                            play_rect.center(),
-                            21.0,
-                            Stroke::new(2.0_f32, theme.text),
-                        );
-                    }
-                    let glyph = if self.snap.playing {
-                        IconKind::Pause
-                    } else {
-                        IconKind::Play
-                    };
-                    if let Some(tex) = self.icons.texture(ctx, glyph, theme.on_accent, 16) {
-                        let nudge = if self.snap.playing { 0.0 } else { 1.5 };
-                        pp.image(
-                            tex.id(),
-                            Rect::from_center_size(
-                                play_rect.center() + Vec2::new(nudge, 0.0),
-                                Vec2::splat(16.0),
-                            ),
-                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                            Color32::WHITE,
-                        );
-                    }
-                    if play_resp
-                        .on_hover_text(if self.snap.playing {
-                            "Pause focus audio (Space)"
-                        } else {
-                            "Play focus audio (Space)"
-                        })
-                        .clicked()
-                    {
-                        self.send(UiCmd::TogglePlay);
-                    }
-                });
-            });
-
-            ui.add_space(14.0);
-
-            // 2. Unified 4x2 Soundscape Bank (zero individual boxes)
-            let (bank_rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, 77.0), Sense::hover());
-            ui.painter_at(bank_rect)
-                .rect_filled(bank_rect, CornerRadius::same(12), theme.inset);
-            let mut bank_ui = ui.new_child(egui::UiBuilder::new().max_rect(bank_rect.shrink(5.0)));
-            let pad_gap = 3.0;
-            let pad_w = ((bank_rect.width() - 10.0) - pad_gap * 3.0) / 4.0;
-            bank_ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                for row in 0..2 {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(pad_gap, 0.0);
-                        for col in 0..4 {
-                            let sound = Sound::ALL[row * 4 + col];
-                            let active = !self.snap.is_file_mode && self.snap.active_sound == sound;
-                            let (rect, resp) =
-                                ui.allocate_exact_size(Vec2::new(pad_w, 32.0), Sense::click());
-                            let p = ui.painter_at(rect);
-                            if active {
-                                p.rect_filled(rect, CornerRadius::same(8), theme.bar);
-                            } else if resp.hovered() {
-                                p.rect_filled(rect, CornerRadius::same(8), theme.hover);
-                            }
-                            if resp.has_focus() {
-                                p.rect_stroke(
-                                    rect,
-                                    CornerRadius::same(8),
-                                    Stroke::new(2.0_f32, theme.text),
-                                    egui::StrokeKind::Inside,
-                                );
-                            }
-                            let fg = if active {
-                                theme.accent_text
-                            } else if resp.hovered() {
-                                theme.text
-                            } else {
-                                theme.subtext
-                            };
-                            p.text(
-                                rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                sound.short_label(),
-                                semibold_font(12.0),
-                                fg,
-                            );
-                            if active {
-                                p.rect_filled(
-                                    Rect::from_center_size(
-                                        Pos2::new(rect.center().x, rect.max.y - 5.0),
-                                        Vec2::new(12.0, 2.0),
-                                    ),
-                                    CornerRadius::same(1),
-                                    theme.accent,
-                                );
-                            }
-                            if resp.clicked() {
-                                self.send(UiCmd::SelectSound(sound));
-                            }
-                        }
-                    });
-                    if row == 0 {
-                        ui.add_space(3.0);
-                    }
-                }
-            });
-
-            ui.add_space(14.0);
-
-            // 3. Control-Center Mix Fader Row
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                ui.label(
-                    RichText::new("App Mix Volume")
-                        .font(semibold_font(11.0))
-                        .color(theme.subtext),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new("Independent of system")
-                            .font(semibold_font(10.5))
-                            .color(theme.subtext.gamma_multiply(0.7)),
-                    );
-                });
-            });
-            ui.add_space(7.0);
-
-            ui.horizontal(|ui| {
-                ui.set_height(28.0);
-                ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
-                let pill_w = (avail_w - 48.0).max(120.0);
-                let (pill_rect, pill_resp) =
-                    ui.allocate_exact_size(Vec2::new(pill_w, 28.0), Sense::click_and_drag());
-
-                let mute_rect =
-                    Rect::from_min_size(pill_rect.min + Vec2::new(2.0, 2.0), Vec2::splat(24.0));
-                if pill_resp.clicked() {
-                    if let Some(pos) = pill_resp.interact_pointer_pos() {
-                        if mute_rect.contains(pos) {
-                            self.send(UiCmd::ToggleMute);
-                        } else {
-                            let frac =
-                                ((pos.x - pill_rect.min.x) / pill_rect.width()).clamp(0.0, 1.0);
-                            let next = (frac * 100.0).round() as u8;
-                            self.snap.volume = next;
-                            self.snap.muted = false;
-                            self.send(UiCmd::SetVolume(next));
-                        }
-                    }
-                } else if pill_resp.dragged() {
-                    if let Some(pos) = pill_resp.interact_pointer_pos() {
-                        let frac = ((pos.x - pill_rect.min.x) / pill_rect.width()).clamp(0.0, 1.0);
-                        let next = (frac * 100.0).round() as u8;
-                        if next != self.snap.volume || self.snap.muted {
-                            self.snap.volume = next;
-                            self.snap.muted = false;
-                            self.send(UiCmd::SetVolume(next));
-                        }
-                    }
-                }
-                let _ = pill_resp.on_hover_text("App mix volume (independent from system volume)");
-
-                let sp = ui.painter_at(pill_rect);
-                sp.rect_filled(pill_rect, CornerRadius::same(9), theme.inset);
-                let shown_vol = if self.snap.muted { 0 } else { self.snap.volume };
-                let fill_w = (pill_rect.width() * (shown_vol as f32 / 100.0)).round();
-                if fill_w > 1.0 {
-                    // Clip liquid copper fill inside the 9px capsule so low & near-100% edges never bulge
-                    let fill_col = if self.snap.muted {
-                        theme.subtext.gamma_multiply(0.35)
-                    } else {
-                        theme.accent
-                    };
-                    let right_r = if shown_vol >= 97 { 9 } else { 3 };
-                    let fill_rect =
-                        Rect::from_min_size(pill_rect.min, Vec2::new(fill_w, pill_rect.height()));
-                    sp.rect_filled(
-                        fill_rect,
-                        CornerRadius {
-                            nw: 9,
-                            sw: 9,
-                            ne: right_r,
-                            se: right_r,
-                        },
-                        fill_col,
-                    );
-                }
-                let cream = Color32::from_rgb(255, 244, 230);
-                if !self.snap.muted && shown_vol > 2 {
-                    let cap_x = (pill_rect.min.x + fill_w - 4.0)
-                        .clamp(pill_rect.min.x + 2.0, pill_rect.max.x - 5.0);
-                    sp.rect_filled(
-                        Rect::from_min_size(
-                            Pos2::new(cap_x, pill_rect.min.y + 6.0),
-                            Vec2::new(2.5, 16.0),
-                        ),
-                        CornerRadius::same(2),
-                        cream,
-                    );
-                }
-                let mute_kind = if self.snap.muted || shown_vol == 0 {
-                    IconKind::Mute
-                } else {
-                    IconKind::Volume
-                };
-                let mute_icon_col = if fill_w > 18.0 && !self.snap.muted {
-                    cream
-                } else {
-                    theme.text
-                };
-                if let Some(tex) = self.icons.texture(ctx, mute_kind, mute_icon_col, 14) {
-                    sp.image(
-                        tex.id(),
-                        Rect::from_center_size(mute_rect.center(), Vec2::splat(14.0)),
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
-                }
-
-                let vol_txt = if self.snap.muted {
-                    "Mute".to_string()
-                } else {
-                    format!("{}%", self.snap.volume)
-                };
-                let (pct_rect, _) = ui.allocate_exact_size(Vec2::new(38.0, 28.0), Sense::hover());
-                ui.painter_at(pct_rect).text(
-                    Pos2::new(pct_rect.max.x, pct_rect.center().y),
-                    egui::Align2::RIGHT_CENTER,
-                    vol_txt,
-                    semibold_font(12.5),
-                    if self.snap.muted {
-                        theme.subtext
-                    } else {
-                        theme.text
-                    },
-                );
-            });
-
-            ui.add_space(12.0);
-            let (hl_rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, 1.0), Sense::hover());
-            ui.painter_at(hl_rect).rect_filled(
-                hl_rect,
-                CornerRadius::ZERO,
-                theme.edge.gamma_multiply(0.65),
-            );
-            ui.add_space(10.0);
-
-            // 4. Inline Utility Row (Timer + Open file…)
-            ui.horizontal(|ui| {
-                ui.set_height(26.0);
-                let timer_txt = if let Some(rem) = self.snap.timer_remaining_secs {
-                    if rem > 0 {
-                        format!("Timer · {}", format_duration(rem))
-                    } else {
-                        "Timer · Off".to_string()
-                    }
-                } else if self.snap.timer_minutes > 0 {
-                    format!("Timer · {}m", self.snap.timer_minutes)
-                } else {
-                    "Timer · Off".to_string()
-                };
-                let timer_on = self.snap.timer_minutes > 0;
-                let t_galley = ui.fonts(|f| {
-                    f.layout_no_wrap(timer_txt.clone(), semibold_font(12.0), theme.text)
-                });
-                let (t_rect, t_resp) = ui.allocate_exact_size(
-                    Vec2::new(t_galley.rect.width() + 28.0, 26.0),
-                    Sense::click(),
-                );
-                let tp = ui.painter_at(t_rect);
-                if timer_on {
-                    tp.rect_filled(
-                        t_rect,
-                        CornerRadius::same(7),
-                        theme.accent.gamma_multiply(0.16),
-                    );
-                } else if t_resp.hovered() {
-                    tp.rect_filled(t_rect, CornerRadius::same(7), theme.hover);
-                }
-                let t_fg = if timer_on {
-                    theme.accent_text
-                } else {
-                    theme.text
-                };
-                // Crisp vector timer glyph
-                let tc = Pos2::new(t_rect.min.x + 12.5, t_rect.center().y + 0.5);
-                tp.circle_stroke(tc, 4.5, Stroke::new(1.3_f32, t_fg));
-                tp.line_segment(
-                    [tc, Pos2::new(tc.x, tc.y - 2.3)],
-                    Stroke::new(1.3_f32, t_fg),
-                );
-                tp.line_segment(
-                    [tc, Pos2::new(tc.x + 2.0, tc.y + 1.0)],
-                    Stroke::new(1.3_f32, t_fg),
-                );
-                tp.line_segment(
-                    [
-                        Pos2::new(tc.x - 1.8, tc.y - 6.0),
-                        Pos2::new(tc.x + 1.8, tc.y - 6.0),
-                    ],
-                    Stroke::new(1.3_f32, t_fg),
-                );
-                tp.text(
-                    Pos2::new(t_rect.min.x + 21.5, t_rect.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    timer_txt,
-                    semibold_font(12.0),
-                    t_fg,
-                );
-                if t_resp.on_hover_text("Cycle sleep timer (T)").clicked() {
-                    let cur = self.snap.timer_minutes;
-                    let idx = TIMER_CYCLE.iter().position(|&(m, _)| m == cur).unwrap_or(0);
-                    let next = TIMER_CYCLE[(idx + 1) % TIMER_CYCLE.len()].0;
-                    self.snap.timer_minutes = next;
-                    self.send(UiCmd::SetTimer(next));
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let pick_txt = if self.snap.picking_file {
-                        "Choosing…"
-                    } else {
-                        "Open file…"
-                    };
-                    let f_galley = ui.fonts(|f| {
-                        f.layout_no_wrap(pick_txt.to_string(), semibold_font(12.0), theme.subtext)
-                    });
-                    let (f_rect, f_resp) = ui.allocate_exact_size(
-                        Vec2::new(f_galley.rect.width() + 31.0, 26.0),
-                        Sense::click(),
-                    );
-                    let fp = ui.painter_at(f_rect);
-                    if f_resp.hovered() {
-                        fp.rect_filled(f_rect, CornerRadius::same(7), theme.hover);
-                    }
-                    let f_fg = if f_resp.hovered() {
-                        theme.text
-                    } else {
-                        theme.subtext
-                    };
-                    // Crisp vector folder glyph
-                    let fx = f_rect.min.x + 7.0;
-                    let fy = f_rect.center().y - 4.5;
-                    fp.rect_stroke(
-                        Rect::from_min_size(Pos2::new(fx, fy + 2.0), Vec2::new(10.5, 7.2)),
-                        CornerRadius::same(2),
-                        Stroke::new(1.25_f32, f_fg),
-                        egui::StrokeKind::Middle,
-                    );
-                    fp.line_segment(
-                        [Pos2::new(fx + 0.5, fy + 2.0), Pos2::new(fx + 4.5, fy + 0.5)],
-                        Stroke::new(1.25_f32, f_fg),
-                    );
-                    fp.text(
-                        Pos2::new(f_rect.min.x + 22.0, f_rect.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        pick_txt,
-                        semibold_font(12.0),
-                        f_fg,
-                    );
-                    if f_resp
-                        .on_hover_text("Choose or drop an audio file — remembered on launch (O)")
-                        .clicked()
-                    {
-                        self.pick_local_file_async(false);
-                    }
-                });
-            });
-
-            // 5. Streamlined Local Track Strip (borderless, no nested boxes)
-            if let Some(file_path) = self.snap.active_file.clone() {
-                ui.add_space(10.0);
-                let (row_rect, _) =
-                    ui.allocate_exact_size(Vec2::new(avail_w, 32.0), Sense::hover());
-                ui.painter_at(row_rect).rect_filled(
-                    row_rect,
-                    CornerRadius::same(10),
-                    if self.snap.is_file_mode {
-                        theme.accent.gamma_multiply(0.10)
-                    } else {
-                        theme.inset
-                    },
-                );
-
-                let mut child_ui = ui.new_child(
-                    egui::UiBuilder::new().max_rect(row_rect.shrink2(Vec2::new(10.0, 4.0))),
-                );
-                child_ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
-                    let locked = self.is_locked_default();
-                    let lock_fg = if locked {
-                        theme.accent_text
-                    } else {
-                        theme.subtext
-                    };
-                    let lock_label_str = if locked { "Default" } else { "Set default" };
-                    let def_galley = ui.fonts(|f| {
-                        f.layout_no_wrap(lock_label_str.to_string(), semibold_font(11.0), lock_fg)
-                    });
-                    let lock_group_w = 11.0 + 4.0 + def_galley.rect.width();
-                    let lock_w = lock_group_w + 12.0;
-                    let remove_w = 22.0;
-                    let name_w = (ui.available_width() - lock_w - remove_w - 8.0).max(50.0);
-
-                    let full_track = self.active_track_title();
-                    let max_track_chars = ((name_w / 7.2).round() as usize).clamp(10, 30);
-                    let shown_track = truncate_chars(&full_track, max_track_chars);
-
-                    let (n_rect, n_resp) =
-                        ui.allocate_exact_size(Vec2::new(name_w, 24.0), Sense::click());
-                    let np = ui.painter_at(n_rect);
-                    if let Some(tex) =
-                        self.icons
-                            .texture(ui.ctx(), IconKind::Music, theme.accent, 13)
-                    {
-                        np.image(
-                            tex.id(),
-                            Rect::from_center_size(
-                                Pos2::new(n_rect.min.x + 7.0, n_rect.center().y),
-                                Vec2::splat(13.0),
-                            ),
-                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                            Color32::WHITE,
-                        );
-                    }
-                    np.text(
-                        Pos2::new(n_rect.min.x + 20.0, n_rect.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        shown_track,
-                        semibold_font(12.0),
-                        if n_resp.hovered() {
-                            theme.accent_text
-                        } else {
-                            theme.text
-                        },
-                    );
-                    if n_resp
-                        .on_hover_text(format!("Play {}", full_track))
-                        .clicked()
-                    {
-                        self.send(UiCmd::SelectFileMode);
+                // Top drag handle + discrete Pin & Close icons (zero eyebrow label or dot)
+                ui.horizontal(|ui| {
+                    ui.set_height(16.0);
+                    let drag_w = (avail_w - 52.0).max(80.0);
+                    let (_drag_rect, drag_resp) =
+                        ui.allocate_exact_size(Vec2::new(drag_w, 16.0), Sense::click_and_drag());
+                    if drag_resp.drag_started() {
+                        self.snap.dock_anchor = DockAnchor::Free;
+                        self.send(UiCmd::SetDockAnchor(DockAnchor::Free));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
+                        ui.spacing_mut().item_spacing = Vec2::new(2.0, 0.0);
+                        let close_tip = if self.snap.has_tray {
+                            "Hide to top bar (Esc)"
+                        } else {
+                            "Quit Zenhush"
+                        };
                         if icon_button(
                             ui,
                             &mut self.icons,
@@ -1001,146 +442,769 @@ impl ZenhushUiApp {
                                 kind: IconKind::Close,
                                 size: 22.0,
                                 icon_px: 12,
-                                color: theme.subtext,
-                                tooltip: "Remove local track",
+                                color: theme.subtext.gamma_multiply(0.85),
+                                tooltip: close_tip,
                             },
                         ) {
-                            self.send(UiCmd::RemoveLocalTrack(file_path.clone()));
+                            self.close_popup(&ctx);
                         }
-
-                        let (l_rect, l_resp) =
-                            ui.allocate_exact_size(Vec2::new(lock_w, 22.0), Sense::click());
-                        let lp = ui.painter_at(l_rect);
-                        if l_resp.hovered() {
-                            lp.rect_filled(l_rect, CornerRadius::same(6), theme.hover);
-                        }
-                        let lock_icon = if locked {
-                            IconKind::Lock
+                        let pin_color = if self.snap.pinned {
+                            theme.accent_text
                         } else {
-                            IconKind::Unlock
+                            theme.subtext.gamma_multiply(0.85)
                         };
-                        let start_x = l_rect.center().x - lock_group_w * 0.5;
-                        if let Some(tex) = self.icons.texture(ui.ctx(), lock_icon, lock_fg, 11) {
-                            lp.image(
+                        if icon_button(
+                            ui,
+                            &mut self.icons,
+                            theme,
+                            IconBtn {
+                                kind: IconKind::Pin,
+                                size: 22.0,
+                                icon_px: 12,
+                                color: pin_color,
+                                tooltip: if self.snap.pinned {
+                                    "Unpin window (P)"
+                                } else {
+                                    "Pin window open (P)"
+                                },
+                            },
+                        ) {
+                            self.snap.pinned = !self.snap.pinned;
+                            self.send(UiCmd::SetPinned(self.snap.pinned));
+                        }
+                    });
+                });
+
+                ui.add_space(2.0);
+
+                // 1. Clean Hero Header (title + subtitle + copper circle CTA)
+                ui.horizontal(|ui| {
+                    ui.set_height(46.0);
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    let text_w = (avail_w - 56.0).max(80.0);
+                    let full_name = self.full_title();
+
+                    let (text_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(text_w, 46.0), Sense::hover());
+                    let max_chars = ((text_w / 9.2).round() as usize).clamp(14, 34);
+                    let shown_title = truncate_chars(&full_name, max_chars);
+                    let sub_str = self.display_subtitle();
+                    let sub_color = if self.snap.audio_error.is_some() {
+                        theme.accent_text
+                    } else {
+                        theme.subtext
+                    };
+                    let tp = ui.painter_at(text_rect);
+                    tp.text(
+                        Pos2::new(text_rect.min.x, text_rect.min.y + 13.0),
+                        egui::Align2::LEFT_CENTER,
+                        &shown_title,
+                        bold_font(16.5),
+                        theme.text,
+                    );
+                    tp.text(
+                        Pos2::new(text_rect.min.x, text_rect.min.y + 34.0),
+                        egui::Align2::LEFT_CENTER,
+                        &sub_str,
+                        semibold_font(12.0),
+                        sub_color,
+                    );
+                    if full_name != shown_title {
+                        ui.interact(text_rect, ui.scope_id().with("hero_tip"), Sense::hover())
+                            .on_hover_text(&full_name);
+                    } else if let Some(ref err) = self.snap.audio_error {
+                        ui.interact(text_rect, ui.scope_id().with("hero_err"), Sense::hover())
+                            .on_hover_text(err);
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (play_rect, play_resp) =
+                            ui.allocate_exact_size(Vec2::splat(44.0), Sense::click());
+                        let pp = ui.painter_at(play_rect);
+                        let fill = if play_resp.is_pointer_button_down_on() {
+                            theme.pressed
+                        } else if play_resp.hovered() {
+                            theme.accent.gamma_multiply(0.92)
+                        } else {
+                            theme.accent
+                        };
+                        pp.circle_filled(play_rect.center(), 22.0, fill);
+                        if play_resp.has_focus() {
+                            pp.circle_stroke(
+                                play_rect.center(),
+                                21.0,
+                                Stroke::new(2.0_f32, theme.text),
+                            );
+                        }
+                        let glyph = if self.snap.playing {
+                            IconKind::Pause
+                        } else {
+                            IconKind::Play
+                        };
+                        if let Some(tex) = self.icons.texture(&ctx, glyph, theme.on_accent, 16) {
+                            let nudge = if self.snap.playing { 0.0 } else { 1.5 };
+                            pp.image(
                                 tex.id(),
                                 Rect::from_center_size(
-                                    Pos2::new(start_x + 5.5, l_rect.center().y),
-                                    Vec2::splat(11.0),
+                                    play_rect.center() + Vec2::new(nudge, 0.0),
+                                    Vec2::splat(16.0),
                                 ),
                                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                                 Color32::WHITE,
                             );
                         }
-                        lp.galley(
-                            Pos2::new(
-                                start_x + 15.0,
-                                l_rect.center().y - def_galley.rect.height() * 0.5,
-                            ),
-                            def_galley,
-                            lock_fg,
-                        );
-                        if l_resp
-                            .on_hover_text(if locked {
-                                "Locked as startup default — click to unlock (L)"
+                        if play_resp
+                            .on_hover_text(if self.snap.playing {
+                                "Pause focus audio (Space)"
                             } else {
-                                "Lock as startup default (L)"
+                                "Play focus audio (Space)"
                             })
                             .clicked()
                         {
-                            self.send(UiCmd::ToggleLockDefault(file_path));
+                            self.send(UiCmd::TogglePlay);
                         }
                     });
                 });
-            }
 
-            // 6. Quiet Switch Footer
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.set_height(22.0);
-                let (sw_rect, sw_resp) =
-                    ui.allocate_exact_size(Vec2::new(130.0, 22.0), Sense::click());
-                let sp = ui.painter_at(sw_rect);
-                let track = Rect::from_min_size(
-                    Pos2::new(sw_rect.min.x, sw_rect.center().y - 7.0),
-                    Vec2::new(24.0, 14.0),
-                );
-                sp.rect_filled(
-                    track,
-                    CornerRadius::same(7),
-                    if self.snap.autostart_enabled {
-                        theme.accent
+                ui.add_space(14.0);
+
+                // 2. Bare 28px Control-Center Mix Fader directly below Hero (zero headers)
+                ui.horizontal(|ui| {
+                    ui.set_height(28.0);
+                    ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
+                    let pill_w = (avail_w - 48.0).max(120.0);
+                    let (pill_rect, pill_resp) =
+                        ui.allocate_exact_size(Vec2::new(pill_w, 28.0), Sense::click_and_drag());
+
+                    let mute_rect =
+                        Rect::from_min_size(pill_rect.min + Vec2::new(2.0, 2.0), Vec2::splat(24.0));
+                    if pill_resp.clicked() {
+                        if let Some(pos) = pill_resp.interact_pointer_pos() {
+                            if mute_rect.contains(pos) {
+                                self.send(UiCmd::ToggleMute);
+                            } else {
+                                let frac =
+                                    ((pos.x - pill_rect.min.x) / pill_rect.width()).clamp(0.0, 1.0);
+                                let next = (frac * 100.0).round() as u8;
+                                self.snap.volume = next;
+                                self.snap.muted = false;
+                                self.send(UiCmd::SetVolume(next));
+                            }
+                        }
+                    } else if pill_resp.dragged()
+                        && let Some(pos) = pill_resp.interact_pointer_pos()
+                    {
+                        let frac = ((pos.x - pill_rect.min.x) / pill_rect.width()).clamp(0.0, 1.0);
+                        let next = (frac * 100.0).round() as u8;
+                        if next != self.snap.volume || self.snap.muted {
+                            self.snap.volume = next;
+                            self.snap.muted = false;
+                            self.send(UiCmd::SetVolume(next));
+                        }
+                    }
+                    let _ =
+                        pill_resp.on_hover_text("App mix volume (independent from system volume)");
+
+                    let sp = ui.painter_at(pill_rect);
+                    sp.rect_filled(pill_rect, CornerRadius::same(9), theme.inset);
+                    let shown_vol = if self.snap.muted { 0 } else { self.snap.volume };
+                    let fill_w = (pill_rect.width() * (shown_vol as f32 / 100.0)).round();
+                    if fill_w > 1.0 {
+                        let fill_col = if self.snap.muted {
+                            theme.subtext.gamma_multiply(0.35)
+                        } else {
+                            theme.accent
+                        };
+                        let right_r = if shown_vol >= 97 { 9 } else { 3 };
+                        let fill_rect = Rect::from_min_size(
+                            pill_rect.min,
+                            Vec2::new(fill_w, pill_rect.height()),
+                        );
+                        sp.rect_filled(
+                            fill_rect,
+                            CornerRadius {
+                                nw: 9,
+                                sw: 9,
+                                ne: right_r,
+                                se: right_r,
+                            },
+                            fill_col,
+                        );
+                    }
+                    let cream = Color32::from_rgb(255, 244, 230);
+                    if !self.snap.muted && shown_vol > 2 {
+                        let cap_x = (pill_rect.min.x + fill_w - 4.0)
+                            .clamp(pill_rect.min.x + 2.0, pill_rect.max.x - 5.0);
+                        sp.rect_filled(
+                            Rect::from_min_size(
+                                Pos2::new(cap_x, pill_rect.min.y + 6.0),
+                                Vec2::new(2.5, 16.0),
+                            ),
+                            CornerRadius::same(2),
+                            cream,
+                        );
+                    }
+                    let mute_kind = if self.snap.muted || shown_vol == 0 {
+                        IconKind::Mute
                     } else {
-                        theme.hover
-                    },
-                );
-                let kx = if self.snap.autostart_enabled {
-                    track.max.x - 7.0
-                } else {
-                    track.min.x + 7.0
-                };
-                sp.circle_filled(Pos2::new(kx, track.center().y), 5.0, theme.text);
-                sp.text(
-                    Pos2::new(track.max.x + 7.0, sw_rect.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    "Start at login",
-                    semibold_font(11.5),
-                    if self.snap.autostart_enabled {
+                        IconKind::Volume
+                    };
+                    let mute_icon_col = if fill_w > 18.0 && !self.snap.muted {
+                        cream
+                    } else {
                         theme.text
+                    };
+                    if let Some(tex) = self.icons.texture(&ctx, mute_kind, mute_icon_col, 14) {
+                        sp.image(
+                            tex.id(),
+                            Rect::from_center_size(mute_rect.center(), Vec2::splat(14.0)),
+                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    }
+
+                    let vol_txt = if self.snap.muted {
+                        "Mute".to_string()
+                    } else {
+                        format!("{}%", self.snap.volume)
+                    };
+                    let (pct_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(38.0, 28.0), Sense::hover());
+                    ui.painter_at(pct_rect).text(
+                        Pos2::new(pct_rect.max.x, pct_rect.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        vol_txt,
+                        semibold_font(12.5),
+                        if self.snap.muted {
+                            theme.subtext
+                        } else {
+                            theme.text
+                        },
+                    );
+                });
+
+                ui.add_space(14.0);
+
+                // 3. Unified Source Console (#211D19 container: top local slot OR bottom open slot + 2x4 bank)
+                let has_file = self.snap.active_file.is_some();
+                let slot_h = if has_file { 34.0 } else { 30.0 };
+                let console_h = 10.0 + slot_h + 11.0 + 67.0;
+                let (console_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(avail_w, console_h), Sense::hover());
+                ui.painter_at(console_rect).rect_filled(
+                    console_rect,
+                    CornerRadius::same(12),
+                    theme.inset,
+                );
+
+                let inner_rect = console_rect.shrink(5.0);
+                let mut console_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner_rect));
+                console_ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    let cw = inner_rect.width();
+
+                    if let Some(file_path) = self.snap.active_file.clone() {
+                        // Top local track slot inside unified console
+                        let (slot_rect, _) =
+                            ui.allocate_exact_size(Vec2::new(cw, 34.0), Sense::hover());
+                        if self.snap.is_file_mode {
+                            ui.painter_at(slot_rect).rect_filled(
+                                slot_rect,
+                                CornerRadius::same(8),
+                                theme.bar,
+                            );
+                        }
+                        let mut slot_ui = ui.new_child(
+                            egui::UiBuilder::new().max_rect(slot_rect.shrink2(Vec2::new(8.0, 4.0))),
+                        );
+                        slot_ui.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
+                            let locked = self.is_locked_default();
+                            let lock_fg = if locked {
+                                theme.accent_text
+                            } else {
+                                theme.subtext
+                            };
+                            let lock_label_str = if locked { "Default" } else { "Set default" };
+                            let def_galley = ui.fonts_mut(|f| {
+                                f.layout_no_wrap(
+                                    lock_label_str.to_string(),
+                                    semibold_font(11.0),
+                                    lock_fg,
+                                )
+                            });
+                            let lock_group_w = 11.0 + 4.0 + def_galley.rect.width();
+                            let lock_w = lock_group_w + 10.0;
+                            let swap_w = 22.0;
+                            let remove_w = 22.0;
+                            let name_w = (ui.available_width() - lock_w - swap_w - remove_w - 10.0)
+                                .max(40.0);
+
+                            let full_track = self.active_track_title();
+                            let max_track_chars = ((name_w / 7.2).round() as usize).clamp(8, 26);
+                            let shown_track = truncate_chars(&full_track, max_track_chars);
+
+                            let (n_rect, n_resp) =
+                                ui.allocate_exact_size(Vec2::new(name_w, 26.0), Sense::click());
+                            let np = ui.painter_at(n_rect);
+                            let note_col = if self.snap.is_file_mode {
+                                theme.accent_text
+                            } else {
+                                theme.accent
+                            };
+                            if let Some(tex) =
+                                self.icons.texture(ui.ctx(), IconKind::Music, note_col, 13)
+                            {
+                                np.image(
+                                    tex.id(),
+                                    Rect::from_center_size(
+                                        Pos2::new(n_rect.min.x + 6.5, n_rect.center().y),
+                                        Vec2::splat(13.0),
+                                    ),
+                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                    Color32::WHITE,
+                                );
+                            }
+                            let name_col = if n_resp.hovered() || self.snap.is_file_mode {
+                                theme.accent_text
+                            } else {
+                                theme.text
+                            };
+                            np.text(
+                                Pos2::new(n_rect.min.x + 19.0, n_rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                shown_track,
+                                semibold_font(12.0),
+                                name_col,
+                            );
+                            if n_resp
+                                .on_hover_text(format!("Play {}", full_track))
+                                .clicked()
+                            {
+                                self.send(UiCmd::SelectFileMode);
+                            }
+
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing = Vec2::new(2.0, 0.0);
+                                    if icon_button(
+                                        ui,
+                                        &mut self.icons,
+                                        theme,
+                                        IconBtn {
+                                            kind: IconKind::Close,
+                                            size: remove_w,
+                                            icon_px: 12,
+                                            color: theme.subtext,
+                                            tooltip: "Remove local track",
+                                        },
+                                    ) {
+                                        self.send(UiCmd::RemoveLocalTrack(file_path.clone()));
+                                    }
+
+                                    // Inline swap-file folder button
+                                    let (swp_rect, swp_resp) =
+                                        ui.allocate_exact_size(Vec2::splat(swap_w), Sense::click());
+                                    let swp_p = ui.painter_at(swp_rect);
+                                    if swp_resp.hovered() {
+                                        swp_p.rect_filled(
+                                            swp_rect,
+                                            CornerRadius::same(6),
+                                            theme.hover,
+                                        );
+                                    }
+                                    draw_folder_glyph(
+                                        &swp_p,
+                                        swp_rect.center(),
+                                        if swp_resp.hovered() {
+                                            theme.text
+                                        } else {
+                                            theme.subtext
+                                        },
+                                    );
+                                    if swp_resp
+                                        .on_hover_text("Open another audio file… (O)")
+                                        .clicked()
+                                    {
+                                        self.pick_local_file_async(false);
+                                    }
+
+                                    let (l_rect, l_resp) = ui.allocate_exact_size(
+                                        Vec2::new(lock_w, 22.0),
+                                        Sense::click(),
+                                    );
+                                    let lp = ui.painter_at(l_rect);
+                                    if l_resp.hovered() {
+                                        lp.rect_filled(l_rect, CornerRadius::same(6), theme.hover);
+                                    }
+                                    let lock_icon = if locked {
+                                        IconKind::Lock
+                                    } else {
+                                        IconKind::Unlock
+                                    };
+                                    let start_x = l_rect.center().x - lock_group_w * 0.5;
+                                    if let Some(tex) =
+                                        self.icons.texture(ui.ctx(), lock_icon, lock_fg, 11)
+                                    {
+                                        lp.image(
+                                            tex.id(),
+                                            Rect::from_center_size(
+                                                Pos2::new(start_x + 5.5, l_rect.center().y),
+                                                Vec2::splat(11.0),
+                                            ),
+                                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                            Color32::WHITE,
+                                        );
+                                    }
+                                    lp.galley(
+                                        Pos2::new(
+                                            start_x + 15.0,
+                                            l_rect.center().y - def_galley.rect.height() * 0.5,
+                                        ),
+                                        def_galley,
+                                        lock_fg,
+                                    );
+                                    if l_resp
+                                        .on_hover_text(if locked {
+                                            "Locked as startup default — click to unlock (L)"
+                                        } else {
+                                            "Lock as startup default (L)"
+                                        })
+                                        .clicked()
+                                    {
+                                        self.send(UiCmd::ToggleLockDefault(file_path));
+                                    }
+                                },
+                            );
+                        });
+
+                        ui.add_space(5.0);
+                        draw_console_divider(ui, cw, theme.edge);
+                        ui.add_space(5.0);
+                    }
+
+                    // Unified 2x4 Soundscape Bank
+                    let pad_gap = 3.0;
+                    let pad_w = (cw - pad_gap * 3.0) / 4.0;
+                    for row in 0..2 {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(pad_gap, 0.0);
+                            for col in 0..4 {
+                                let sound = Sound::ALL[row * 4 + col];
+                                let active =
+                                    !self.snap.is_file_mode && self.snap.active_sound == sound;
+                                let (rect, resp) =
+                                    ui.allocate_exact_size(Vec2::new(pad_w, 32.0), Sense::click());
+                                let p = ui.painter_at(rect);
+                                if active {
+                                    p.rect_filled(rect, CornerRadius::same(8), theme.bar);
+                                } else if resp.hovered() {
+                                    p.rect_filled(rect, CornerRadius::same(8), theme.hover);
+                                }
+                                if resp.has_focus() {
+                                    p.rect_stroke(
+                                        rect,
+                                        CornerRadius::same(8),
+                                        Stroke::new(2.0_f32, theme.text),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                let fg = if active {
+                                    theme.accent_text
+                                } else if resp.hovered() {
+                                    theme.text
+                                } else {
+                                    theme.subtext
+                                };
+                                p.text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    sound.short_label(),
+                                    semibold_font(12.0),
+                                    fg,
+                                );
+                                if active {
+                                    p.rect_filled(
+                                        Rect::from_center_size(
+                                            Pos2::new(rect.center().x, rect.max.y - 5.0),
+                                            Vec2::new(12.0, 2.0),
+                                        ),
+                                        CornerRadius::same(1),
+                                        theme.accent,
+                                    );
+                                }
+                                if resp.clicked() {
+                                    self.send(UiCmd::SelectSound(sound));
+                                }
+                            }
+                        });
+                        if row == 0 {
+                            ui.add_space(3.0);
+                        }
+                    }
+
+                    if !has_file {
+                        ui.add_space(5.0);
+                        draw_console_divider(ui, cw, theme.edge);
+                        ui.add_space(5.0);
+
+                        // Quiet centered Open local file… slot inside console bottom
+                        let (open_rect, open_resp) =
+                            ui.allocate_exact_size(Vec2::new(cw, 30.0), Sense::click());
+                        let op = ui.painter_at(open_rect);
+                        if open_resp.hovered() {
+                            op.rect_filled(open_rect, CornerRadius::same(8), theme.hover);
+                        }
+                        let fg = if open_resp.hovered() {
+                            theme.text
+                        } else {
+                            theme.subtext
+                        };
+                        let label_str = if self.snap.picking_file {
+                            "Choosing…"
+                        } else {
+                            "Open local file…"
+                        };
+                        let g = ui.fonts_mut(|f| {
+                            f.layout_no_wrap(label_str.to_string(), semibold_font(12.0), fg)
+                        });
+                        let total_w = 14.0 + 6.0 + g.rect.width();
+                        let sx = open_rect.center().x - total_w * 0.5;
+                        draw_folder_glyph(&op, Pos2::new(sx + 6.0, open_rect.center().y), fg);
+                        op.galley(
+                            Pos2::new(sx + 18.0, open_rect.center().y - g.rect.height() * 0.5),
+                            g,
+                            fg,
+                        );
+                        if open_resp
+                            .on_hover_text(
+                                "Choose or drop an audio file — remembered on launch (O)",
+                            )
+                            .clicked()
+                        {
+                            self.pick_local_file_async(false);
+                        }
+                    }
+                });
+
+                ui.add_space(12.0);
+                let (hl_rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, 1.0), Sense::hover());
+                ui.painter_at(hl_rect).rect_filled(
+                    hl_rect,
+                    CornerRadius::ZERO,
+                    theme.edge.gamma_multiply(0.65),
+                );
+                ui.add_space(10.0);
+
+                // 4. 1-Click Sleep Timer Presets Row
+                ui.horizontal(|ui| {
+                    ui.set_height(28.0);
+                    let timer_on = self.snap.timer_minutes > 0;
+                    let timer_txt = if let Some(rem) = self.snap.timer_remaining_secs {
+                        if rem > 0 {
+                            format_duration(rem)
+                        } else {
+                            "Timer".to_string()
+                        }
+                    } else if timer_on {
+                        format!("{}m", self.snap.timer_minutes)
+                    } else {
+                        "Timer".to_string()
+                    };
+                    let t_fg = if timer_on {
+                        theme.accent_text
                     } else {
                         theme.subtext
-                    },
-                );
-                if sw_resp.clicked() {
-                    let target = !self.snap.autostart_enabled;
-                    self.send(UiCmd::SetAutostart(target));
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let q_galley = ui.fonts(|f| {
-                        f.layout_no_wrap("Quit".to_string(), semibold_font(11.5), theme.subtext)
+                    };
+                    let t_galley = ui.fonts_mut(|f| {
+                        f.layout_no_wrap(timer_txt.clone(), semibold_font(12.0), t_fg)
                     });
-                    let (q_rect, q_resp) = ui.allocate_exact_size(
-                        Vec2::new(q_galley.rect.width() + 12.0, 22.0),
+                    let (t_rect, t_resp) = ui.allocate_exact_size(
+                        Vec2::new(t_galley.rect.width() + 26.0, 26.0),
                         Sense::click(),
                     );
-                    let qp = ui.painter_at(q_rect);
-                    if q_resp.hovered() {
-                        qp.rect_filled(q_rect, CornerRadius::same(6), theme.hover);
+                    let tp = ui.painter_at(t_rect);
+                    if t_resp.hovered() {
+                        tp.rect_filled(t_rect, CornerRadius::same(7), theme.hover);
                     }
-                    qp.text(
-                        q_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "Quit",
+                    let tc = Pos2::new(t_rect.min.x + 9.0, t_rect.center().y + 0.5);
+                    tp.circle_stroke(tc, 4.5, Stroke::new(1.3_f32, t_fg));
+                    tp.line_segment(
+                        [tc, Pos2::new(tc.x, tc.y - 2.3)],
+                        Stroke::new(1.3_f32, t_fg),
+                    );
+                    tp.line_segment(
+                        [tc, Pos2::new(tc.x + 2.0, tc.y + 1.0)],
+                        Stroke::new(1.3_f32, t_fg),
+                    );
+                    tp.line_segment(
+                        [
+                            Pos2::new(tc.x - 1.8, tc.y - 6.0),
+                            Pos2::new(tc.x + 1.8, tc.y - 6.0),
+                        ],
+                        Stroke::new(1.3_f32, t_fg),
+                    );
+                    tp.galley(
+                        Pos2::new(
+                            t_rect.min.x + 19.0,
+                            t_rect.center().y - t_galley.rect.height() * 0.5,
+                        ),
+                        t_galley,
+                        t_fg,
+                    );
+                    if t_resp.on_hover_text("Cycle sleep timer (T)").clicked() {
+                        let cur = self.snap.timer_minutes;
+                        let idx = TIMER_CYCLE.iter().position(|&(m, _)| m == cur).unwrap_or(0);
+                        let next = TIMER_CYCLE[(idx + 1) % TIMER_CYCLE.len()].0;
+                        self.snap.timer_minutes = next;
+                        self.send(UiCmd::SetTimer(next));
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        // Segmented 1-click presets container (#211D19, 9px radius, 3px pad)
+                        let seg_w = 148.0;
+                        let (seg_rect, _) =
+                            ui.allocate_exact_size(Vec2::new(seg_w, 28.0), Sense::hover());
+                        ui.painter_at(seg_rect).rect_filled(
+                            seg_rect,
+                            CornerRadius::same(9),
+                            theme.inset,
+                        );
+                        let inner_seg = seg_rect.shrink(3.0);
+                        let opt_gap = 2.0;
+                        let opt_w = (inner_seg.width() - opt_gap * 3.0) / 4.0;
+                        let mut seg_ui = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(inner_seg)
+                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        );
+                        seg_ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(opt_gap, 0.0);
+                            for &(mins, label) in &TIMER_PRESETS {
+                                let active = self.snap.timer_minutes == mins;
+                                let (o_rect, o_resp) = ui.allocate_exact_size(
+                                    Vec2::new(opt_w, inner_seg.height()),
+                                    Sense::click(),
+                                );
+                                let op = ui.painter_at(o_rect);
+                                if active {
+                                    op.rect_filled(o_rect, CornerRadius::same(6), theme.bar);
+                                } else if o_resp.hovered() {
+                                    op.rect_filled(o_rect, CornerRadius::same(6), theme.hover);
+                                }
+                                let fg = if active {
+                                    theme.accent_text
+                                } else if o_resp.hovered() {
+                                    theme.text
+                                } else {
+                                    theme.subtext
+                                };
+                                op.text(
+                                    o_rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    label,
+                                    semibold_font(11.0),
+                                    fg,
+                                );
+                                if o_resp.clicked() {
+                                    self.snap.timer_minutes = mins;
+                                    self.send(UiCmd::SetTimer(mins));
+                                }
+                            }
+                        });
+                    });
+                });
+
+                // 5. Quiet Switch Footer
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.set_height(22.0);
+                    let (sw_rect, sw_resp) =
+                        ui.allocate_exact_size(Vec2::new(130.0, 22.0), Sense::click());
+                    let sp = ui.painter_at(sw_rect);
+                    let track = Rect::from_min_size(
+                        Pos2::new(sw_rect.min.x, sw_rect.center().y - 7.0),
+                        Vec2::new(24.0, 14.0),
+                    );
+                    sp.rect_filled(
+                        track,
+                        CornerRadius::same(7),
+                        if self.snap.autostart_enabled {
+                            theme.accent
+                        } else {
+                            theme.hover
+                        },
+                    );
+                    let kx = if self.snap.autostart_enabled {
+                        track.max.x - 7.0
+                    } else {
+                        track.min.x + 7.0
+                    };
+                    sp.circle_filled(Pos2::new(kx, track.center().y), 5.0, theme.text);
+                    sp.text(
+                        Pos2::new(track.max.x + 7.0, sw_rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        "Start at login",
                         semibold_font(11.5),
-                        if q_resp.hovered() {
+                        if self.snap.autostart_enabled {
                             theme.text
                         } else {
                             theme.subtext
                         },
                     );
-                    if q_resp.clicked() {
-                        self.send(UiCmd::QuitDaemon);
+                    if sw_resp.clicked() {
+                        let target = !self.snap.autostart_enabled;
+                        self.send(UiCmd::SetAutostart(target));
                     }
-                });
-            });
 
-            if shortcuts::is_gnome() && !self.snap.gnome_popover_active {
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new("Log out & back in once for top-bar popover")
-                        .font(semibold_font(11.0))
-                        .color(theme.subtext),
-                );
-            }
-            let ch = (ui.cursor().top() - start_y).max(160.0);
-            self.measured_h = (ch + 34.0).ceil();
-        });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let q_galley = ui.fonts_mut(|f| {
+                            f.layout_no_wrap("Quit".to_string(), semibold_font(11.5), theme.subtext)
+                        });
+                        let (q_rect, q_resp) = ui.allocate_exact_size(
+                            Vec2::new(q_galley.rect.width() + 12.0, 22.0),
+                            Sense::click(),
+                        );
+                        let qp = ui.painter_at(q_rect);
+                        if q_resp.hovered() {
+                            qp.rect_filled(q_rect, CornerRadius::same(6), theme.hover);
+                        }
+                        qp.text(
+                            q_rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Quit",
+                            semibold_font(11.5),
+                            if q_resp.hovered() {
+                                theme.text
+                            } else {
+                                theme.subtext
+                            },
+                        );
+                        if q_resp.clicked() {
+                            self.send(UiCmd::QuitDaemon);
+                        }
+                    });
+                });
+
+                if shortcuts::is_gnome() && !self.snap.gnome_popover_active {
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("Log out & back in once for top-bar popover")
+                            .font(semibold_font(11.0))
+                            .color(theme.subtext),
+                    );
+                }
+                let ch = (ui.cursor().top() - start_y).max(160.0);
+                self.measured_h = (ch + 30.0).ceil();
+            });
     }
 }
 
 impl eframe::App for ZenhushUiApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.poll_core(ctx);
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.poll_core(&ctx);
 
         let focused = ctx.input(|i| i.focused);
         if !focused
@@ -1150,16 +1214,16 @@ impl eframe::App for ZenhushUiApp {
             && !self.snap.picking_file
             && Instant::now() >= self.suppress_hide_until
         {
-            self.close_popup(ctx);
+            self.close_popup(&ctx);
         }
         self.was_focused = focused;
 
-        self.handle_shortcuts(ctx);
-        self.handle_dropped_files(ctx);
+        self.handle_shortcuts(&ctx);
+        self.handle_dropped_files(&ctx);
 
-        let theme = self.theme(ctx);
-        self.render_card(ctx, theme);
-        self.apply_window_geometry(ctx);
+        let theme = self.theme(&ctx);
+        self.render_card(ui, theme);
+        self.apply_window_geometry(&ctx);
 
         if self.snap.playing || self.snap.timer_remaining_secs.is_some() || self.snap.picking_file {
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -1225,4 +1289,28 @@ fn icon_button(ui: &mut egui::Ui, icons: &mut IconCache, theme: Theme, spec: Ico
         );
     }
     resp.on_hover_text(spec.tooltip).clicked()
+}
+
+fn draw_folder_glyph(p: &egui::Painter, center: Pos2, fg: Color32) {
+    let fx = center.x - 5.25;
+    let fy = center.y - 4.5;
+    p.rect_stroke(
+        Rect::from_min_size(Pos2::new(fx, fy + 2.0), Vec2::new(10.5, 7.2)),
+        CornerRadius::same(2),
+        Stroke::new(1.25_f32, fg),
+        egui::StrokeKind::Middle,
+    );
+    p.line_segment(
+        [Pos2::new(fx + 0.5, fy + 2.0), Pos2::new(fx + 4.5, fy + 0.5)],
+        Stroke::new(1.25_f32, fg),
+    );
+}
+
+fn draw_console_divider(ui: &mut egui::Ui, width: f32, edge: Color32) {
+    let (div_rect, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
+    ui.painter_at(div_rect).rect_filled(
+        div_rect.shrink2(Vec2::new(4.0, 0.0)),
+        CornerRadius::ZERO,
+        edge.gamma_multiply(0.55),
+    );
 }

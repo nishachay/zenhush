@@ -3,7 +3,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -288,10 +288,10 @@ impl BridgeServer {
         let Ok(mut guard) = self.active_writer.lock() else {
             return;
         };
-        if let Some(ref mut w) = *guard {
-            if writeln!(w, "{}", line).is_err() || w.flush().is_err() {
-                *guard = None;
-            }
+        if let Some(ref mut w) = *guard
+            && (writeln!(w, "{}", line).is_err() || w.flush().is_err())
+        {
+            *guard = None;
         }
     }
 }
@@ -342,10 +342,10 @@ impl BridgeClient {
                 for line in reader.lines().map_while(Result::ok) {
                     if let Ok(msg) = serde_json::from_str::<CoreToUi>(&line) {
                         let _ = tx.send(msg);
-                        if let Ok(g) = wake_ctx.lock() {
-                            if let Some(ctx) = &*g {
-                                ctx.request_repaint();
-                            }
+                        if let Ok(g) = wake_ctx.lock()
+                            && let Some(ctx) = &*g
+                        {
+                            ctx.request_repaint();
                         }
                     }
                 }

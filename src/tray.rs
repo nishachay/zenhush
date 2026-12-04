@@ -7,7 +7,7 @@
 
 #[cfg(target_os = "linux")]
 use std::sync::mpsc::Sender;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
 use crate::ipc::WakeSignal;
@@ -294,15 +294,17 @@ mod platform {
             );
 
             // Volume submenu
-            let mut vol_items: Vec<MenuItem<Self>> = vec![CheckmarkItem {
-                label: "Mute".into(),
-                checked: st.muted,
-                activate: Box::new(move |this: &mut Self| {
-                    this.emit(TrayEvent::ToggleMute);
-                }),
-                ..Default::default()
-            }
-            .into()];
+            let mut vol_items: Vec<MenuItem<Self>> = vec![
+                CheckmarkItem {
+                    label: "Mute".into(),
+                    checked: st.muted,
+                    activate: Box::new(move |this: &mut Self| {
+                        this.emit(TrayEvent::ToggleMute);
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            ];
             for v in [100u8, 80, 70, 50, 30, 15] {
                 vol_items.push(
                     CheckmarkItem {

@@ -6,7 +6,7 @@
 //! so paused background usage consumes ~0% CPU.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,8 +15,8 @@ use cpal::{Device, Stream, StreamConfig};
 
 use crate::filemode::{FileStreamHandle, FileStreamReader};
 use crate::synth::{
-    FileTone, Sound, Synth, DEFAULT_DEPTH, DEFAULT_LAYER_MIX, DEFAULT_RUMBLE, DEFAULT_SAMPLE_RATE,
-    DEFAULT_VOLUME,
+    DEFAULT_DEPTH, DEFAULT_LAYER_MIX, DEFAULT_RUMBLE, DEFAULT_SAMPLE_RATE, DEFAULT_VOLUME,
+    FileTone, Sound, Synth,
 };
 
 enum AudioCmd {
@@ -94,10 +94,10 @@ impl AudioEngine {
             error: error.clone(),
         };
 
-        if let Err(e) = engine.build_stream(rms_tx, cmd_rx, error) {
-            if let Ok(mut slot) = engine.error.lock() {
-                *slot = Some(e);
-            }
+        if let Err(e) = engine.build_stream(rms_tx, cmd_rx, error)
+            && let Ok(mut slot) = engine.error.lock()
+        {
+            *slot = Some(e);
         }
         engine
     }
@@ -109,11 +109,7 @@ impl AudioEngine {
     }
 
     fn effective_volume(&self) -> u8 {
-        if self.muted {
-            0
-        } else {
-            self.volume
-        }
+        if self.muted { 0 } else { self.volume }
     }
 
     fn build_stream(
@@ -149,12 +145,11 @@ impl AudioEngine {
         synth.set_layer_mix(self.layer_mix);
         synth.set_file_tone(self.file_tone);
 
-        if self.is_file {
-            if let Some(handle) = &self.file_handle {
-                if let Ok(reader) = handle.open_reader(native_rate, Some(error.clone())) {
-                    synth.set_file_stream(reader);
-                }
-            }
+        if self.is_file
+            && let Some(handle) = &self.file_handle
+            && let Ok(reader) = handle.open_reader(native_rate, Some(error.clone()))
+        {
+            synth.set_file_stream(reader);
         }
         if self.playing {
             synth.soft_start();
@@ -283,11 +278,13 @@ impl AudioEngine {
     /// Periodic maintenance: follow default output device hotplugs & suspend
     /// the audio stream once a pause fade-out finishes (0% idle CPU).
     pub fn maintain(&mut self) {
-        if !self.playing && !self.stream_paused && self.pause_fade_done.load(Ordering::Acquire) {
-            if let Some(stream) = &self.stream {
-                let _ = stream.pause();
-                self.stream_paused = true;
-            }
+        if !self.playing
+            && !self.stream_paused
+            && self.pause_fade_done.load(Ordering::Acquire)
+            && let Some(stream) = &self.stream
+        {
+            let _ = stream.pause();
+            self.stream_paused = true;
         }
 
         // Poll default output device at a gentle cadence with backoff on errors
@@ -327,20 +324,20 @@ impl AudioEngine {
 
     fn ensure_playing_stream(&mut self) {
         if self.stream.is_some() && self.audio_error().is_none() {
-            if self.stream_paused {
-                if let Some(stream) = &self.stream {
-                    let _ = stream.play();
-                    self.stream_paused = false;
-                }
+            if self.stream_paused
+                && let Some(stream) = &self.stream
+            {
+                let _ = stream.play();
+                self.stream_paused = false;
             }
             return;
         }
         self.rebuild_stream();
-        if self.stream_paused {
-            if let Some(stream) = &self.stream {
-                let _ = stream.play();
-                self.stream_paused = false;
-            }
+        if self.stream_paused
+            && let Some(stream) = &self.stream
+        {
+            let _ = stream.play();
+            self.stream_paused = false;
         }
     }
 

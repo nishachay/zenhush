@@ -13,10 +13,10 @@ mod linux {
     use crate::ipc::WakeSignal;
 
     use serde::Serialize;
-    use zbus::blocking::Connection;
+    use tokio::runtime::Runtime;
     use zbus::interface;
     use zbus::object_server::SignalEmitter;
-    use zbus::zvariant::{ObjectPath, Value};
+    use zbus::{Connection, ObjectPath, Variant};
 
     #[derive(Clone, Debug, PartialEq)]
     pub enum MprisCmd {
@@ -37,6 +37,7 @@ mod linux {
         RemoveFile,
         ToggleMute,
         CycleTimer,
+        SetTimer(u32),
         ToggleAutostart,
         OpenWindow,
     }
@@ -162,17 +163,20 @@ mod linux {
             }
         }
 
-        fn build_metadata(st: &MprisState) -> HashMap<String, Value<'static>> {
+        fn build_metadata(st: &MprisState) -> HashMap<String, Variant<'static>> {
             let mut m = HashMap::new();
             if let Ok(path) = ObjectPath::try_from("/org/mpris/MediaPlayer2/Track/current") {
-                m.insert("mpris:trackid".to_string(), Value::from(path));
+                m.insert("mpris:trackid".to_string(), Variant::from(path));
             }
-            m.insert("xesam:title".to_string(), Value::from(st.title.clone()));
+            m.insert("xesam:title".to_string(), Variant::from(st.title.clone()));
             m.insert(
                 "xesam:artist".to_string(),
-                Value::from(vec!["Zenhush".to_string()]),
+                Variant::from(vec!["Zenhush".to_string()]),
             );
-            m.insert("xesam:album".to_string(), Value::from(st.subtitle.clone()));
+            m.insert(
+                "xesam:album".to_string(),
+                Variant::from(st.subtitle.clone()),
+            );
             m
         }
 
@@ -228,7 +232,7 @@ mod linux {
         }
 
         #[zbus(property)]
-        fn metadata(&self) -> HashMap<String, Value<'static>> {
+        fn metadata(&self) -> HashMap<String, Variant<'static>> {
             let st = self.state.lock().map(|g| g.clone()).unwrap_or_default();
             Self::build_metadata(&st)
         }
@@ -352,6 +356,10 @@ mod linux {
             self.send(MprisCmd::CycleTimer);
         }
 
+        fn set_timer(&self, mins: u32) {
+            self.send(MprisCmd::SetTimer(mins));
+        }
+
         fn toggle_autostart(&self) {
             self.send(MprisCmd::ToggleAutostart);
         }
@@ -369,6 +377,7 @@ mod linux {
     }
 
     pub struct MprisServer {
+        rt: Runtime,
         conn: Connection,
         state: Arc<Mutex<MprisState>>,
         state_json: Arc<Mutex<String>>,
@@ -383,70 +392,46 @@ mod linux {
             let state = Arc::new(Mutex::new(initial.clone()));
             let state_json = Arc::new(Mutex::new(initial_json.clone()));
 
-            let builder = match zbus::blocking::connection::Builder::session() {
-                Ok(b) => b,
-                Err(e) => {
-                    eprintln!("zenhush mpris session error: {}", e);
-                    return None;
-                }
-            };
-            let builder = match builder.name("org.mpris.MediaPlayer2.zenhush") {
-                Ok(b) => b,
-                Err(e) => {
-                    eprintln!("zenhush mpris name error: {}", e);
-                    return None;
-                }
-            };
-            let builder = match builder.serve_at(
-                "/org/mpris/MediaPlayer2",
-                RootIface {
-                    tx: tx.clone(),
-                    wake: wake.clone(),
-                },
-            ) {
-                Ok(b) => b,
-                Err(e) => {
-                    eprintln!("zenhush mpris root serve_at error: {}", e);
-                    return None;
-                }
-            };
-            let builder = match builder.serve_at(
-                "/org/mpris/MediaPlayer2",
-                PlayerIface {
-                    tx: tx.clone(),
-                    wake: wake.clone(),
-                    state: state.clone(),
-                },
-            ) {
-                Ok(b) => b,
-                Err(e) => {
-                    eprintln!("zenhush mpris player serve_at error: {}", e);
-                    return None;
-                }
-            };
-            let builder = match builder.serve_at(
-                "/org/mpris/MediaPlayer2",
-                ControlIface {
-                    tx,
-                    wake,
-                    state_json: state_json.clone(),
-                },
-            ) {
-                Ok(b) => b,
-                Err(e) => {
-                    eprintln!("zenhush control serve_at error: {}", e);
-                    return None;
-                }
-            };
-            let conn = match builder.build() {
-                Ok(c) => c,
-                Err(e) => {
-                    eprintln!("zenhush mpris build error: {}", e);
-                    return None;
-                }
-            };
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .thread_name("zenhush-dbus")
+                .enable_all()
+                .build()
+                .ok()?;
+
+            let conn = rt.block_on(async {
+                zbus::conn::Builder::session()
+                    .name("org.mpris.MediaPlayer2.zenhush")
+                    .serve_at(
+                        "/org/mpris/MediaPlayer2",
+                        RootIface {
+                            tx: tx.clone(),
+                            wake: wake.clone(),
+                        },
+                    )
+                    .serve_at(
+                        "/org/mpris/MediaPlayer2",
+                        PlayerIface {
+                            tx: tx.clone(),
+                            wake: wake.clone(),
+                            state: state.clone(),
+                        },
+                    )
+                    .serve_at(
+                        "/org/mpris/MediaPlayer2",
+                        ControlIface {
+                            tx,
+                            wake,
+                            state_json: state_json.clone(),
+                        },
+                    )
+                    .build()
+                    .await
+                    .ok()
+            })?;
 
             Some(MprisServer {
+                rt,
                 conn,
                 state,
                 state_json,
@@ -456,16 +441,17 @@ mod linux {
         }
 
         pub fn emit_toggle_popover(&self) {
-            if let Ok(iface_ref) = self
-                .conn
-                .object_server()
-                .interface::<_, ControlIface>("/org/mpris/MediaPlayer2")
-            {
-                let emitter = iface_ref.signal_emitter().clone();
-                zbus::block_on(async {
+            self.rt.block_on(async {
+                if let Ok(iface_ref) = self
+                    .conn
+                    .object_server()
+                    .interface::<_, ControlIface>("/org/mpris/MediaPlayer2")
+                    .await
+                {
+                    let emitter = iface_ref.signal_emitter().clone();
                     let _ = ControlIface::toggle_popover(&emitter).await;
-                });
-            }
+                }
+            });
         }
 
         pub fn sync(&self, next: &MprisState) {
@@ -499,15 +485,17 @@ mod linux {
                 false
             };
 
-            if status_changed || meta_changed || vol_changed {
-                if let Ok(iface_ref) = self
-                    .conn
-                    .object_server()
-                    .interface::<_, PlayerIface>("/org/mpris/MediaPlayer2")
-                {
-                    let emitter = iface_ref.signal_emitter().clone();
-                    let player = iface_ref.get();
-                    zbus::block_on(async {
+            if status_changed || meta_changed || vol_changed || json_changed {
+                self.rt.block_on(async {
+                    if (status_changed || meta_changed || vol_changed)
+                        && let Ok(iface_ref) = self
+                            .conn
+                            .object_server()
+                            .interface::<_, PlayerIface>("/org/mpris/MediaPlayer2")
+                            .await
+                    {
+                        let emitter = iface_ref.signal_emitter().clone();
+                        let player = iface_ref.get().await;
                         if status_changed {
                             let _ = player.playback_status_changed(&emitter).await;
                         }
@@ -517,22 +505,20 @@ mod linux {
                         if vol_changed {
                             let _ = player.volume_changed(&emitter).await;
                         }
-                    });
-                }
-            }
+                    }
 
-            if json_changed {
-                if let Ok(iface_ref) = self
-                    .conn
-                    .object_server()
-                    .interface::<_, ControlIface>("/org/mpris/MediaPlayer2")
-                {
-                    let emitter = iface_ref.signal_emitter().clone();
-                    let ctrl = iface_ref.get();
-                    zbus::block_on(async {
+                    if json_changed
+                        && let Ok(iface_ref) = self
+                            .conn
+                            .object_server()
+                            .interface::<_, ControlIface>("/org/mpris/MediaPlayer2")
+                            .await
+                    {
+                        let emitter = iface_ref.signal_emitter().clone();
+                        let ctrl = iface_ref.get().await;
                         let _ = ctrl.state_json_changed(&emitter).await;
-                    });
-                }
+                    }
+                });
             }
         }
     }
@@ -563,6 +549,7 @@ mod fallback {
         RemoveFile,
         ToggleMute,
         CycleTimer,
+        SetTimer(u32),
         ToggleAutostart,
         OpenWindow,
     }

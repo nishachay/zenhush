@@ -5,7 +5,7 @@
 //! and `--background` startup in the top bar / menu bar.
 
 use std::io::{BufRead, BufReader, Write};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -358,12 +358,12 @@ impl IpcServer {
                     for stream in listener.incoming().flatten() {
                         let mut reader = BufReader::new(stream);
                         let mut line = String::new();
-                        if reader.read_line(&mut line).is_ok() {
-                            if let Some(cmd) = RemoteCmd::from_wire(&line) {
-                                let _ = tx.send(cmd);
-                                if let Some(ref t) = wake {
-                                    t.notify();
-                                }
+                        if reader.read_line(&mut line).is_ok()
+                            && let Some(cmd) = RemoteCmd::from_wire(&line)
+                        {
+                            let _ = tx.send(cmd);
+                            if let Some(ref t) = wake {
+                                t.notify();
                             }
                         }
                     }

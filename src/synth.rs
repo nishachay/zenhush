@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::f32::consts::TAU;
 
 use rand::rngs::SmallRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use serde::{Deserialize, Serialize};
 
 use crate::filemode::FileStreamReader;

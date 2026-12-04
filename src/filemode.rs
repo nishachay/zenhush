@@ -16,13 +16,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::DecoderOptions;
+use symphonia::core::audio::GenericAudioBufferRef;
+use symphonia::core::codecs::CodecParameters;
+use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error;
-use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo};
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 use symphonia::core::units::Time;
 
 const RING_FRAMES: usize = 24_000; // ~0.5 s stereo buffer (~192 KB)
@@ -62,38 +63,12 @@ fn sniff_hint(path: &Path, file: &mut File) -> Hint {
 
 /// Validate and quickly probe a local audio file without decoding the full audio.
 pub fn probe_file(path: &Path) -> Result<TrackProbe, String> {
-    if !path.is_file() {
-        return Err("Audio file was not found on disk".to_string());
-    }
-    let mut file = File::open(path).map_err(|e| format!("Could not open file ({})", e))?;
-    let hint = sniff_hint(path, &mut file);
-    let mss = MediaSourceStream::new(Box::new(file), Default::default());
-
-    let probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
-        .map_err(|e| format!("Unsupported or unreadable file ({})", e))?;
-
-    let track = probed
-        .format
-        .default_track()
-        .ok_or_else(|| "No audio track found in file".to_string())?;
-    let params = &track.codec_params;
-
-    // Verify we can actually instantiate a decoder for this codec.
-    let _decoder = symphonia::default::get_codecs()
-        .make(params, &DecoderOptions::default())
-        .map_err(|e| format!("Unsupported codec ({})", e))?;
-
-    let duration_secs = match (params.n_frames, params.sample_rate) {
+    let (format, _tid, _decoder, params, num_frames) = open_format_with_err(path)?;
+    drop(format);
+    let duration_secs = match (num_frames, params.sample_rate) {
         (Some(frames), Some(rate)) if rate > 0 => Some(frames / rate as u64),
         _ => None,
     };
-
     Ok(TrackProbe { duration_secs })
 }
 
@@ -198,10 +173,10 @@ impl FileStreamHandle {
                     );
                 }
                 Err(e) => {
-                    if let Some(slot) = error_slot {
-                        if let Ok(mut g) = slot.lock() {
-                            *g = Some(e);
-                        }
+                    if let Some(slot) = error_slot
+                        && let Ok(mut g) = slot.lock()
+                    {
+                        *g = Some(e);
                     }
                 }
             })
@@ -217,10 +192,11 @@ impl FileStreamHandle {
 }
 
 type OpenedAudio = (
-    Box<dyn symphonia::core::formats::FormatReader>,
+    Box<dyn FormatReader>,
     u32,
-    Box<dyn symphonia::core::codecs::Decoder>,
-    symphonia::core::codecs::CodecParameters,
+    Box<dyn AudioDecoder>,
+    AudioCodecParameters,
+    Option<u64>,
 );
 
 fn open_format_with_err(path: &Path) -> Result<OpenedAudio, String> {
@@ -230,24 +206,27 @@ fn open_format_with_err(path: &Path) -> Result<OpenedAudio, String> {
     let mut file = File::open(path).map_err(|e| format!("Could not open file ({})", e))?;
     let hint = sniff_hint(path, &mut file);
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
-    let probed = symphonia::default::get_probe()
-        .format(
+    let format = symphonia::default::get_probe()
+        .probe(
             &hint,
             mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
+            FormatOptions::default(),
+            MetadataOptions::default(),
         )
         .map_err(|e| format!("Unsupported or unreadable file ({})", e))?;
-    let format = probed.format;
     let track = format
-        .default_track()
+        .default_track(TrackType::Audio)
         .ok_or_else(|| "No audio track found in file".to_string())?;
     let track_id = track.id;
-    let params = track.codec_params.clone();
+    let num_frames = track.num_frames;
+    let params = match &track.codec_params {
+        Some(CodecParameters::Audio(p)) => p.clone(),
+        _ => return Err("No audio codec parameters found in file".to_string()),
+    };
     let decoder = symphonia::default::get_codecs()
-        .make(&params, &DecoderOptions::default())
+        .make_audio_decoder(&params, &AudioDecoderOptions::default())
         .map_err(|e| format!("Unsupported codec ({})", e))?;
-    Ok((format, track_id, decoder, params))
+    Ok((format, track_id, decoder, params, num_frames))
 }
 
 fn open_format(path: &Path) -> Option<OpenedAudio> {
@@ -330,6 +309,36 @@ impl CrossfadeState {
     }
 }
 
+fn rewind_stream(
+    path: &Path,
+    format: &mut Box<dyn FormatReader>,
+    track_id: &mut u32,
+    decoder: &mut Box<dyn AudioDecoder>,
+    params: &mut AudioCodecParameters,
+) -> bool {
+    if format
+        .seek(
+            SeekMode::Accurate,
+            SeekTo::Time {
+                time: Time::default(),
+                track_id: Some(*track_id),
+            },
+        )
+        .is_err()
+    {
+        if let Some((f, tid, d, p, _)) = open_format(path) {
+            *format = f;
+            *track_id = tid;
+            *decoder = d;
+            *params = p;
+        } else {
+            return false;
+        }
+    }
+    decoder.reset();
+    true
+}
+
 fn decoder_loop(
     path: &Path,
     opened: OpenedAudio,
@@ -339,9 +348,9 @@ fn decoder_loop(
     rewind_flag: Arc<AtomicBool>,
     xf_shared: Arc<AtomicBool>,
 ) {
-    let (mut format, mut track_id, mut decoder, mut params) = opened;
+    let (mut format, mut track_id, mut decoder, mut params, _) = opened;
 
-    let mut sample_buf: Option<SampleBuffer<f32>> = None;
+    let mut interleaved: Vec<f32> = Vec::new();
     let mut resample_pos: f64 = 0.0;
     let mut prev_frame: [f32; 2] = [0.0; 2];
     let mut has_prev = false;
@@ -353,21 +362,17 @@ fn decoder_loop(
                 .seek(
                     SeekMode::Accurate,
                     SeekTo::Time {
-                        time: Time {
-                            seconds: 0,
-                            frac: 0.0,
-                        },
+                        time: Time::default(),
                         track_id: Some(track_id),
                     },
                 )
                 .is_err()
+                && let Some((f, tid, d, p, _)) = open_format(path)
             {
-                if let Some((f, tid, d, p)) = open_format(path) {
-                    format = f;
-                    track_id = tid;
-                    decoder = d;
-                    params = p;
-                }
+                format = f;
+                track_id = tid;
+                decoder = d;
+                params = p;
             }
             decoder.reset();
             resample_pos = 0.0;
@@ -376,40 +381,28 @@ fn decoder_loop(
         }
 
         let packet = match format.next_packet() {
-            Ok(p) => p,
+            Ok(Some(p)) => p,
+            Ok(None) => {
+                xf.on_eof();
+                if !rewind_stream(path, &mut format, &mut track_id, &mut decoder, &mut params) {
+                    break;
+                }
+                resample_pos = 0.0;
+                has_prev = false;
+                continue;
+            }
             Err(Error::IoError(ref e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                 xf.on_eof();
-
-                if format
-                    .seek(
-                        SeekMode::Accurate,
-                        SeekTo::Time {
-                            time: Time {
-                                seconds: 0,
-                                frac: 0.0,
-                            },
-                            track_id: Some(track_id),
-                        },
-                    )
-                    .is_err()
-                {
-                    if let Some((f, tid, d, p)) = open_format(path) {
-                        format = f;
-                        track_id = tid;
-                        decoder = d;
-                        params = p;
-                    } else {
-                        break;
-                    }
+                if !rewind_stream(path, &mut format, &mut track_id, &mut decoder, &mut params) {
+                    break;
                 }
-                decoder.reset();
                 resample_pos = 0.0;
                 has_prev = false;
                 continue;
             }
             Err(Error::ResetRequired) => {
-                if let Ok(d) =
-                    symphonia::default::get_codecs().make(&params, &DecoderOptions::default())
+                if let Ok(d) = symphonia::default::get_codecs()
+                    .make_audio_decoder(&params, &AudioDecoderOptions::default())
                 {
                     decoder = d;
                 }
@@ -418,31 +411,25 @@ fn decoder_loop(
             Err(_) => break,
         };
 
-        if packet.track_id() != track_id {
+        if packet.track_id != track_id {
             continue;
         }
 
-        let decoded = match decoder.decode(&packet) {
+        let decoded: GenericAudioBufferRef<'_> = match decoder.decode(&packet) {
             Ok(d) => d,
             Err(Error::DecodeError(_)) => continue,
             Err(_) => break,
         };
 
-        let spec = *decoded.spec();
-        let channels = spec.channels.count().max(1);
-        let src_rate = spec.rate.max(8000);
+        let spec = decoded.spec();
+        let channels = spec.channels().count().max(1);
+        let src_rate = spec.rate().max(8000);
         let frames_in = decoded.frames();
         if frames_in == 0 {
             continue;
         }
 
-        let capacity = decoded.capacity();
-        let buf = sample_buf.get_or_insert_with(|| SampleBuffer::<f32>::new(capacity as u64, spec));
-        if buf.capacity() < capacity {
-            *buf = SampleBuffer::<f32>::new(capacity as u64, spec);
-        }
-        buf.copy_interleaved_ref(decoded);
-        let interleaved = buf.samples();
+        decoded.copy_to_vec_interleaved::<f32>(&mut interleaved);
 
         let ratio = src_rate as f64 / target_rate as f64;
         let get_stereo = |idx: usize| -> [f32; 2] {

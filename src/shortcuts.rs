@@ -8,7 +8,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 
 use crate::ipc::WakeSignal;
 
@@ -116,15 +116,15 @@ impl ShortcutManager {
             if ev.state != HotKeyState::Pressed {
                 continue;
             }
-            if let Some(t) = self.toggle_hotkey {
-                if ev.id == t.id() {
-                    out.push(GlobalAction::TogglePopup);
-                }
+            if let Some(t) = self.toggle_hotkey
+                && ev.id == t.id()
+            {
+                out.push(GlobalAction::TogglePopup);
             }
-            if let Some(p) = self.play_hotkey {
-                if ev.id == p.id() {
-                    out.push(GlobalAction::TogglePlay);
-                }
+            if let Some(p) = self.play_hotkey
+                && ev.id == p.id()
+            {
+                out.push(GlobalAction::TogglePlay);
             }
         }
         out
@@ -369,10 +369,10 @@ pub fn uninstall_from_user_local() -> Result<String, String> {
     if bin.exists() {
         let _ = fs::remove_file(&bin);
     }
-    if let Some(auto) = autostart_path() {
-        if auto.exists() {
-            let _ = fs::remove_file(&auto);
-        }
+    if let Some(auto) = autostart_path()
+        && auto.exists()
+    {
+        let _ = fs::remove_file(&auto);
     }
     let _ = crate::gnome_ext::uninstall_gnome_pill();
     if let Some(data_dir) = dirs::data_local_dir() {

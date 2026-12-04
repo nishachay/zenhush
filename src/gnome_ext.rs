@@ -12,19 +12,28 @@ mod linux {
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
 
-    use zbus::zvariant::OwnedValue;
+    use tokio::runtime::Builder;
+    use zbus::{Connection, OwnedVariant};
 
     const UUID: &str = "zenhush@zenhush.app";
-    const EXT_VERSION: u32 = 9;
+    const EXT_VERSION: u32 = 10;
 
     const METADATA_JSON: &str = r#"{
   "uuid": "zenhush@zenhush.app",
   "name": "Zenhush",
   "description": "Minimal focus audio player directly in your GNOME top bar.",
   "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
-  "version": 9
+  "version": 10
 }
 "#;
+
+    fn dbus_block_on<F: std::future::Future>(fut: F) -> Option<F::Output> {
+        Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()
+            .map(|rt| rt.block_on(fut))
+    }
 
     /// Crisp 3-bar harmonic waveform symbolic SVG icon for the GNOME top bar.
     const SYMBOLIC_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
@@ -96,31 +105,13 @@ mod linux {
   transition-duration: 0ms;
 }
 
-/* 1. Open Hero Header (zero card border) */
+/* 1. Open Hero Header (zero card border, zero eyebrow tag) */
 .zenhush-hero {
   padding: 2px;
   spacing: 12px;
 }
 .zenhush-hero-text {
   spacing: 3px;
-}
-.zenhush-eyebrow-row {
-  spacing: 7px;
-}
-.zenhush-eyebrow-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 99px;
-  background-color: #6B6257;
-}
-.zenhush-eyebrow-dot.playing {
-  background-color: #D7904B;
-}
-.zenhush-eyebrow {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: #9A9084;
 }
 .zenhush-title {
   font-size: 16.5px;
@@ -160,68 +151,7 @@ mod linux {
   box-shadow: 0 0 0 2px #F5EFE6;
 }
 
-/* 2. Unified 2x4 Soundscape Bank (zero individual boxes) */
-.zenhush-bank {
-  background-color: #211D19;
-  border-radius: 12px;
-  padding: 5px;
-  spacing: 3px;
-}
-.zenhush-pad {
-  min-height: 32px;
-  height: 32px;
-  padding: 0 4px;
-  border-radius: 8px;
-  border: none;
-  background-color: transparent;
-  color: #ABA195;
-  font-size: 12px;
-  font-weight: 500;
-  transition-duration: 120ms;
-}
-.zenhush-pad:hover {
-  background-color: rgba(255, 244, 230, 0.055);
-  color: #EAE3D8;
-}
-.zenhush-pad:focus {
-  box-shadow: 0 0 0 2px #F5EFE6;
-}
-.zenhush-pad.active {
-  background-color: #33271B;
-  color: #F6D5AC;
-  font-weight: 700;
-}
-.zenhush-pad.active:hover {
-  background-color: #3C2D1F;
-  color: #F6D5AC;
-}
-.zenhush-pad-label {
-  font-size: 12px;
-}
-.zenhush-pad-bar {
-  width: 12px;
-  height: 2px;
-  border-radius: 99px;
-  background-color: #D7904B;
-}
-
-/* 3. Control-Center Mix Fader (28px height baked into CSS so track never collapses) */
-.zenhush-mix-block {
-  spacing: 7px;
-}
-.zenhush-mix-header {
-  padding: 0 2px;
-}
-.zenhush-mix-title {
-  font-size: 11px;
-  font-weight: 600;
-  color: #B4AAA0;
-}
-.zenhush-mix-hint {
-  font-size: 10.5px;
-  font-weight: 500;
-  color: #7D7469;
-}
+/* 2. Bare 28px Control-Center Mix Fader */
 .zenhush-mix-row {
   spacing: 10px;
 }
@@ -263,60 +193,82 @@ mod linux {
   color: #B0A69A;
 }
 
-/* Hairline divider + borderless inline utility row */
-.zenhush-hairline {
+/* 3. Unified Source Console (single recessed container holding grid + local slot) */
+.zenhush-console {
+  background-color: #211D19;
+  border-radius: 12px;
+  padding: 5px;
+  spacing: 5px;
+}
+.zenhush-console-divider {
   height: 1px;
   min-height: 1px;
-  background-color: rgba(255, 244, 230, 0.065);
+  margin: 0 4px;
+  background-color: rgba(255, 244, 230, 0.055);
 }
-.zenhush-util-row {
-  padding: 2px 0;
+.zenhush-console-grid {
+  spacing: 3px;
 }
-.zenhush-util-btn {
-  padding: 5px 8px;
-  border-radius: 7px;
-  font-size: 12px;
-  font-weight: 600;
-  font-feature-settings: "tnum";
-  color: #CFC6BA;
-  background-color: transparent;
+.zenhush-pad {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 4px;
+  border-radius: 8px;
   border: none;
+  background-color: transparent;
+  color: #ABA195;
+  font-size: 12px;
+  font-weight: 500;
   transition-duration: 120ms;
 }
-.zenhush-util-btn:hover {
-  background-color: rgba(255, 244, 230, 0.06);
-  color: #F5EFE6;
+.zenhush-pad:hover {
+  background-color: rgba(255, 244, 230, 0.055);
+  color: #EAE3D8;
 }
-.zenhush-util-btn:focus {
+.zenhush-pad:focus {
   box-shadow: 0 0 0 2px #F5EFE6;
 }
-.zenhush-util-btn.active {
+.zenhush-pad.active {
+  background-color: #33271B;
   color: #F6D5AC;
-  background-color: rgba(200, 130, 62, 0.14);
+  font-weight: 700;
 }
-.zenhush-util-btn.subtle {
-  color: #B4AAA0;
+.zenhush-pad.active:hover {
+  background-color: #3C2D1F;
+  color: #F6D5AC;
+}
+.zenhush-pad-label {
+  font-size: 12px;
+}
+.zenhush-pad-bar {
+  width: 12px;
+  height: 2px;
+  border-radius: 99px;
+  background-color: #D7904B;
 }
 
-/* Streamlined Local Track Strip (borderless, no nested boxes) */
-.zenhush-track-strip {
-  spacing: 8px;
-  padding: 7px 10px;
-  border-radius: 10px;
-  background-color: #1F1B18;
-  border: none;
+/* Integrated Local Track Slot inside Console */
+.zenhush-local-slot {
+  min-height: 32px;
+  padding: 2px 6px 2px 8px;
+  spacing: 4px;
+  border-radius: 8px;
+  background-color: transparent;
   transition-duration: 120ms;
 }
-.zenhush-track-strip.active {
-  background-color: rgba(200, 130, 62, 0.09);
+.zenhush-local-slot.active {
+  background-color: #33271B;
 }
 .zenhush-track-select {
-  padding: 2px 4px 2px 0;
+  padding: 3px 4px 3px 0;
   border-radius: 6px;
   font-size: 12px;
   font-weight: 600;
   color: #F2EAE0;
   background-color: transparent;
+}
+.zenhush-local-slot.active .zenhush-track-select {
+  color: #F6D5AC;
 }
 .zenhush-track-select:hover {
   color: #F6D5AC;
@@ -338,7 +290,7 @@ mod linux {
   transition-duration: 120ms;
 }
 .zenhush-inline-action:hover {
-  background-color: rgba(255, 244, 230, 0.07);
+  background-color: rgba(255, 244, 230, 0.08);
   color: #F5EFE6;
 }
 .zenhush-inline-action:focus {
@@ -347,19 +299,92 @@ mod linux {
 .zenhush-inline-action.locked {
   color: #E5A96E;
 }
-.zenhush-inline-x {
+.zenhush-inline-icon-btn {
   width: 22px;
   height: 22px;
   border-radius: 6px;
   color: #8E8478;
   background-color: transparent;
 }
-.zenhush-inline-x:hover {
+.zenhush-inline-icon-btn:hover {
   background-color: rgba(255, 244, 230, 0.09);
   color: #F5EFE6;
 }
-.zenhush-inline-x:focus {
+.zenhush-inline-icon-btn:focus {
   box-shadow: 0 0 0 2px #F5EFE6;
+}
+.zenhush-open-slot {
+  min-height: 30px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #B4AAA0;
+  background-color: transparent;
+  transition-duration: 120ms;
+}
+.zenhush-open-slot:hover {
+  background-color: rgba(255, 244, 230, 0.055);
+  color: #F5EFE6;
+}
+.zenhush-open-slot:focus {
+  box-shadow: 0 0 0 2px #F5EFE6;
+}
+
+/* Hairline + 1-Click Sleep Timer Presets Row */
+.zenhush-hairline {
+  height: 1px;
+  min-height: 1px;
+  background-color: rgba(255, 244, 230, 0.065);
+}
+.zenhush-timer-row {
+  spacing: 8px;
+}
+.zenhush-timer-readout {
+  padding: 4px 6px 4px 2px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+  color: #8E8478;
+  background-color: transparent;
+}
+.zenhush-timer-readout:hover {
+  background-color: rgba(255, 244, 230, 0.055);
+  color: #F5EFE6;
+}
+.zenhush-timer-readout:focus {
+  box-shadow: 0 0 0 2px #F5EFE6;
+}
+.zenhush-timer-readout.active {
+  color: #F6D5AC;
+}
+.zenhush-timer-seg {
+  background-color: #211D19;
+  border-radius: 9px;
+  padding: 3px;
+  spacing: 2px;
+}
+.zenhush-timer-opt {
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+  color: #ABA195;
+  background-color: transparent;
+  transition-duration: 120ms;
+}
+.zenhush-timer-opt:hover {
+  background-color: rgba(255, 244, 230, 0.055);
+  color: #EAE3D8;
+}
+.zenhush-timer-opt:focus {
+  box-shadow: 0 0 0 2px #F5EFE6;
+}
+.zenhush-timer-opt.active {
+  background-color: #33271B;
+  color: #F6D5AC;
+  font-weight: 700;
 }
 
 /* Quiet Switch Footer */
@@ -531,7 +556,7 @@ class ZenhushIndicator extends PanelMenu.Button {
         });
         const root = this._root;
 
-        // 1. Open Hero Header (no card border)
+        // 1. Open Hero Header (no card border, no eyebrow tag)
         const hero = new St.BoxLayout({
             style_class: 'zenhush-hero',
             x_expand: true,
@@ -543,25 +568,9 @@ class ZenhushIndicator extends PanelMenu.Button {
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        const eyebrowRow = new St.BoxLayout({
-            style_class: 'zenhush-eyebrow-row',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._eyebrowDot = new St.Widget({
-            style_class: 'zenhush-eyebrow-dot',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._eyebrowLabel = new St.Label({
-            text: 'READY',
-            style_class: 'zenhush-eyebrow',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        eyebrowRow.add_child(this._eyebrowDot);
-        eyebrowRow.add_child(this._eyebrowLabel);
 
         this._titleLabel = new St.Label({text: 'Brown Noise', style_class: 'zenhush-title'});
         this._subtitleLabel = new St.Label({text: 'Deep and warm', style_class: 'zenhush-subtitle'});
-        heroText.add_child(eyebrowRow);
         heroText.add_child(this._titleLabel);
         heroText.add_child(this._subtitleLabel);
 
@@ -583,90 +592,7 @@ class ZenhushIndicator extends PanelMenu.Button {
         hero.add_child(this._playBtn);
         root.add_child(hero);
 
-        // 2. Unified 2x4 Recessed Soundscape Bank (zero individual boxes)
-        const bank = new St.BoxLayout({
-            vertical: true,
-            style_class: 'zenhush-bank',
-            x_expand: true,
-        });
-        this._soundBtns = [];
-        this._soundBars = [];
-        for (let r = 0; r < 2; r++) {
-            const row = new St.Widget({
-                x_expand: true,
-                layout_manager: new Clutter.BoxLayout({
-                    orientation: Clutter.Orientation.HORIZONTAL,
-                    homogeneous: true,
-                    spacing: 3,
-                }),
-            });
-            for (let c = 0; c < 4; c++) {
-                const idx = r * 4 + c;
-                const inner = new St.BoxLayout({
-                    vertical: true,
-                    x_expand: true,
-                    y_align: Clutter.ActorAlign.CENTER,
-                    style: 'spacing: 3px;',
-                });
-                // Equal top & bottom slots keep text baseline 100% identical whether active or idle
-                const topSpacer = new St.Widget({height: 2, x_align: Clutter.ActorAlign.CENTER});
-                const lbl = new St.Label({
-                    text: SOUNDS[idx],
-                    style_class: 'zenhush-pad-label',
-                    x_align: Clutter.ActorAlign.CENTER,
-                });
-                const bar = new St.Widget({
-                    style_class: 'zenhush-pad-bar',
-                    width: 12,
-                    height: 2,
-                    opacity: 0,
-                    x_align: Clutter.ActorAlign.CENTER,
-                });
-                inner.add_child(topSpacer);
-                inner.add_child(lbl);
-                inner.add_child(bar);
-
-                const btn = new St.Button({
-                    child: inner,
-                    style_class: 'zenhush-pad',
-                    can_focus: true,
-                    accessible_name: SOUNDS[idx],
-                    x_expand: true,
-                });
-                btn.connect('clicked', () => {
-                    this._callCtrl('SelectSound', new GLib.Variant('(u)', [idx]));
-                });
-                this._soundBtns.push(btn);
-                this._soundBars.push(bar);
-                row.add_child(btn);
-            }
-            bank.add_child(row);
-        }
-        root.add_child(bank);
-
-        // 3. Control-Center Capsule Mix Fader (28px height baked into CSS + clip_to_allocation)
-        const mixBlock = new St.BoxLayout({
-            vertical: true,
-            style_class: 'zenhush-mix-block',
-            x_expand: true,
-        });
-        const mixHeader = new St.BoxLayout({
-            style_class: 'zenhush-mix-header',
-            x_expand: true,
-        });
-        mixHeader.add_child(new St.Label({
-            text: 'App Mix Volume',
-            style_class: 'zenhush-mix-title',
-            x_expand: true,
-            x_align: Clutter.ActorAlign.START,
-        }));
-        mixHeader.add_child(new St.Label({
-            text: 'Independent of system',
-            style_class: 'zenhush-mix-hint',
-            x_align: Clutter.ActorAlign.END,
-        }));
-        mixBlock.add_child(mixHeader);
-
+        // 2. Bare 28px Control-Center Mix Fader directly below Hero
         const mixRow = new St.BoxLayout({
             style_class: 'zenhush-mix-row',
             x_expand: true,
@@ -776,79 +702,24 @@ class ZenhushIndicator extends PanelMenu.Button {
 
         mixRow.add_child(this._volHit);
         mixRow.add_child(this._volPctLabel);
-        mixBlock.add_child(mixRow);
-        root.add_child(mixBlock);
+        root.add_child(mixRow);
 
-        // Hairline Divider
-        root.add_child(new St.Widget({style_class: 'zenhush-hairline', x_expand: true}));
-
-        // 4. Open Inline Utility Row (Timer + Open file…)
-        const utilRow = new St.BoxLayout({
-            style_class: 'zenhush-util-row',
+        // 3. Unified Source Console (top local track slot when loaded, 2x4 bank, or bottom open slot)
+        const consoleBox = new St.BoxLayout({
+            vertical: true,
+            style_class: 'zenhush-console',
             x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        const timerContent = new St.BoxLayout({
-            style: 'spacing: 6px;',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        timerContent.add_child(new St.Icon({
-            icon_name: 'alarm-symbolic',
-            icon_size: 13,
-        }));
-        this._timerLabel = new St.Label({
-            text: 'Timer · Off',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        timerContent.add_child(this._timerLabel);
-        this._timerBtn = new St.Button({
-            child: timerContent,
-            style_class: 'zenhush-util-btn',
-            can_focus: true,
-            accessible_name: 'Cycle sleep timer',
-            x_align: Clutter.ActorAlign.START,
-        });
-        this._timerBtn.connect('clicked', () => this._callCtrl('CycleTimer', null));
-
-        const pickContent = new St.BoxLayout({
-            style: 'spacing: 6px;',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        pickContent.add_child(new St.Icon({
-            icon_name: 'folder-open-symbolic',
-            icon_size: 13,
-        }));
-        this._pickFileLabel = new St.Label({
-            text: 'Open file…',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        pickContent.add_child(this._pickFileLabel);
-        this._pickFileBtn = new St.Button({
-            child: pickContent,
-            style_class: 'zenhush-util-btn subtle',
-            can_focus: true,
-            accessible_name: 'Open local audio file',
-            x_expand: true,
-            x_align: Clutter.ActorAlign.END,
-        });
-        this._pickFileBtn.connect('clicked', () => {
-            this.menu.close();
-            this._callCtrl('PickFile', null);
         });
 
-        utilRow.add_child(this._timerBtn);
-        utilRow.add_child(this._pickFileBtn);
-        root.add_child(utilRow);
-
-        // 5. Streamlined Local Track Strip (borderless, no nested boxes)
+        // 3a. Top Local Track Slot (when has_file === true)
         this._fileRow = new St.BoxLayout({
-            style_class: 'zenhush-track-strip',
+            style_class: 'zenhush-local-slot',
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
             visible: false,
         });
         const trackContent = new St.BoxLayout({
-            style: 'spacing: 7px;',
+            style: 'spacing: 6px;',
             y_align: Clutter.ActorAlign.CENTER,
         });
         this._trackIcon = new St.Icon({
@@ -907,19 +778,195 @@ class ZenhushIndicator extends PanelMenu.Button {
             }
         });
 
+        const swapIcon = new St.Icon({icon_name: 'folder-open-symbolic', icon_size: 12});
+        this._swapFileBtn = new St.Button({
+            style_class: 'zenhush-inline-icon-btn',
+            child: swapIcon,
+            can_focus: true,
+            accessible_name: 'Choose another audio file',
+            has_tooltip: true,
+            tooltip_text: 'Open another audio file…',
+        });
+        this._swapFileBtn.connect('clicked', () => {
+            this.menu.close();
+            this._callCtrl('PickFile', null);
+        });
+
         const clearIcon = new St.Icon({icon_name: 'window-close-symbolic', icon_size: 12});
         this._clearFileBtn = new St.Button({
-            style_class: 'zenhush-inline-x',
+            style_class: 'zenhush-inline-icon-btn',
             child: clearIcon,
             can_focus: true,
             accessible_name: 'Remove local track',
+            has_tooltip: true,
+            tooltip_text: 'Remove local track',
         });
         this._clearFileBtn.connect('clicked', () => this._callCtrl('RemoveFile', null));
 
         this._fileRow.add_child(this._fileSelectBtn);
         this._fileRow.add_child(this._lockBtn);
+        this._fileRow.add_child(this._swapFileBtn);
         this._fileRow.add_child(this._clearFileBtn);
-        root.add_child(this._fileRow);
+        consoleBox.add_child(this._fileRow);
+
+        this._topConsoleSep = new St.Widget({
+            style_class: 'zenhush-console-divider',
+            x_expand: true,
+            visible: false,
+        });
+        consoleBox.add_child(this._topConsoleSep);
+
+        // 3b. Unified 2x4 Soundscape Bank
+        const bank = new St.BoxLayout({
+            vertical: true,
+            style_class: 'zenhush-console-grid',
+            x_expand: true,
+        });
+        this._soundBtns = [];
+        this._soundBars = [];
+        for (let r = 0; r < 2; r++) {
+            const row = new St.Widget({
+                x_expand: true,
+                layout_manager: new Clutter.BoxLayout({
+                    orientation: Clutter.Orientation.HORIZONTAL,
+                    homogeneous: true,
+                    spacing: 3,
+                }),
+            });
+            for (let c = 0; c < 4; c++) {
+                const idx = r * 4 + c;
+                const inner = new St.BoxLayout({
+                    vertical: true,
+                    x_expand: true,
+                    y_align: Clutter.ActorAlign.CENTER,
+                    style: 'spacing: 3px;',
+                });
+                const topSpacer = new St.Widget({height: 2, x_align: Clutter.ActorAlign.CENTER});
+                const lbl = new St.Label({
+                    text: SOUNDS[idx],
+                    style_class: 'zenhush-pad-label',
+                    x_align: Clutter.ActorAlign.CENTER,
+                });
+                const bar = new St.Widget({
+                    style_class: 'zenhush-pad-bar',
+                    width: 12,
+                    height: 2,
+                    opacity: 0,
+                    x_align: Clutter.ActorAlign.CENTER,
+                });
+                inner.add_child(topSpacer);
+                inner.add_child(lbl);
+                inner.add_child(bar);
+
+                const btn = new St.Button({
+                    child: inner,
+                    style_class: 'zenhush-pad',
+                    can_focus: true,
+                    accessible_name: SOUNDS[idx],
+                    x_expand: true,
+                });
+                btn.connect('clicked', () => {
+                    this._callCtrl('SelectSound', new GLib.Variant('(u)', [idx]));
+                });
+                this._soundBtns.push(btn);
+                this._soundBars.push(bar);
+                row.add_child(btn);
+            }
+            bank.add_child(row);
+        }
+        consoleBox.add_child(bank);
+
+        this._bottomConsoleSep = new St.Widget({
+            style_class: 'zenhush-console-divider',
+            x_expand: true,
+        });
+        consoleBox.add_child(this._bottomConsoleSep);
+
+        // 3c. Quiet centered Open Local File slot when no file loaded
+        const openContent = new St.BoxLayout({
+            style: 'spacing: 6px;',
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        openContent.add_child(new St.Icon({
+            icon_name: 'folder-open-symbolic',
+            icon_size: 13,
+        }));
+        openContent.add_child(new St.Label({
+            text: 'Open local file…',
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        this._pickFileBtn = new St.Button({
+            child: openContent,
+            style_class: 'zenhush-open-slot',
+            can_focus: true,
+            accessible_name: 'Open local audio file',
+            x_expand: true,
+        });
+        this._pickFileBtn.connect('clicked', () => {
+            this.menu.close();
+            this._callCtrl('PickFile', null);
+        });
+        consoleBox.add_child(this._pickFileBtn);
+
+        root.add_child(consoleBox);
+
+        // Hairline Divider
+        root.add_child(new St.Widget({style_class: 'zenhush-hairline', x_expand: true}));
+
+        // 4. 1-Click Sleep Timer Presets Row
+        const timerRow = new St.BoxLayout({
+            style_class: 'zenhush-timer-row',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        const timerContent = new St.BoxLayout({
+            style: 'spacing: 6px;',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        timerContent.add_child(new St.Icon({
+            icon_name: 'alarm-symbolic',
+            icon_size: 13,
+        }));
+        this._timerLabel = new St.Label({
+            text: 'Timer',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        timerContent.add_child(this._timerLabel);
+        this._timerBtn = new St.Button({
+            child: timerContent,
+            style_class: 'zenhush-timer-readout',
+            can_focus: true,
+            accessible_name: 'Cycle sleep timer',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+        });
+        this._timerBtn.connect('clicked', () => this._callCtrl('CycleTimer', null));
+
+        const timerSeg = new St.BoxLayout({
+            style_class: 'zenhush-timer-seg',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._timerPresetBtns = [];
+        for (const [mins, label] of [[0, 'Off'], [25, '25m'], [45, '45m'], [60, '60m']]) {
+            const btn = new St.Button({
+                label,
+                style_class: 'zenhush-timer-opt',
+                can_focus: true,
+                accessible_name: mins === 0 ? 'Turn sleep timer off' : `Set sleep timer to ${mins} minutes`,
+            });
+            btn.connect('clicked', () => {
+                this._state.timer_minutes = mins;
+                this._syncTimerPresets(mins, mins === 0 ? null : this._state.timer_remaining_secs);
+                this._callCtrl('SetTimer', new GLib.Variant('(u)', [mins]));
+            });
+            this._timerPresetBtns.push({mins, btn});
+            timerSeg.add_child(btn);
+        }
+
+        timerRow.add_child(this._timerBtn);
+        timerRow.add_child(timerSeg);
+        root.add_child(timerRow);
 
         // 6. Quiet Toggle Switch Footer
         const footer = new St.BoxLayout({
@@ -1067,13 +1114,29 @@ class ZenhushIndicator extends PanelMenu.Button {
         this._volPctLabel.style_class = muted ? 'zenhush-vol-pct muted' : 'zenhush-vol-pct';
     }
 
+    _syncTimerPresets(mins, remSecs) {
+        if (remSecs && remSecs > 0) {
+            this._timerLabel.text = fmtTime(remSecs);
+            this._timerBtn.style_class = 'zenhush-timer-readout active';
+        } else if (mins > 0) {
+            this._timerLabel.text = `${mins}m`;
+            this._timerBtn.style_class = 'zenhush-timer-readout active';
+        } else {
+            this._timerLabel.text = 'Timer';
+            this._timerBtn.style_class = 'zenhush-timer-readout';
+        }
+        for (const item of this._timerPresetBtns) {
+            item.btn.style_class = item.mins === mins ? 'zenhush-timer-opt active' : 'zenhush-timer-opt';
+        }
+    }
+
     applyState(st) {
         this._state = st;
         this.visible = true;
 
         // Top bar pill
         this._pill.style_class = st.playing ? 'zenhush-panel-pill playing' : 'zenhush-panel-pill';
-        this._dot.visible = Boolean(st.playing);
+        this._dot.visible = false;
         if (st.playing) {
             const rem = st.timer_remaining_secs;
             const titleShort = trunc(st.title, 15);
@@ -1082,14 +1145,7 @@ class ZenhushIndicator extends PanelMenu.Button {
             this._panelLabel.text = 'Zenhush';
         }
 
-        // Hero (up to 23 chars with true ellipsis, no card box)
-        this._eyebrowDot.style_class = st.playing
-            ? 'zenhush-eyebrow-dot playing'
-            : 'zenhush-eyebrow-dot';
-        this._eyebrowLabel.text = st.playing
-            ? 'PLAYING'
-            : (st.has_played ? 'PAUSED' : 'READY');
-
+        // Hero (clean title + subtitle + CTA, zero eyebrow)
         this._titleLabel.text = trunc(st.title, 23);
         this._titleLabel.has_tooltip = st.title && st.title.length > 23;
         this._titleLabel.tooltip_text = st.title || '';
@@ -1109,38 +1165,22 @@ class ZenhushIndicator extends PanelMenu.Button {
         this._playIcon.translation_x = st.playing ? 0 : 1.5;
         this._playBtn.accessible_name = st.playing ? 'Pause focus audio' : 'Play focus audio';
 
-        // Unified 2x4 Soundscape Bank (aligned baseline with 12x2 copper dash)
-        for (let i = 0; i < this._soundBtns.length; i++) {
-            const active = !st.is_file && st.sound_idx === i;
-            this._soundBtns[i].style_class = active ? 'zenhush-pad active' : 'zenhush-pad';
-            this._soundBars[i].opacity = active ? 255 : 0;
-        }
-
         // Volume
         this._updateVolumeBar(st.volume, st.muted);
 
-        // Timer button
-        if (st.timer_remaining_secs && st.timer_remaining_secs > 0) {
-            this._timerLabel.text = `Timer · ${fmtTime(st.timer_remaining_secs)}`;
-            this._timerBtn.style_class = 'zenhush-util-btn active';
-        } else if (st.timer_minutes > 0) {
-            this._timerLabel.text = `Timer · ${st.timer_minutes}m`;
-            this._timerBtn.style_class = 'zenhush-util-btn active';
-        } else {
-            this._timerLabel.text = 'Timer · Off';
-            this._timerBtn.style_class = 'zenhush-util-btn';
-        }
+        // Unified Source Console (top local track slot OR bottom open slot + 2x4 bank)
+        const hasFile = Boolean(st.has_file);
+        this._fileRow.visible = hasFile;
+        this._topConsoleSep.visible = hasFile;
+        this._bottomConsoleSep.visible = !hasFile;
+        this._pickFileBtn.visible = !hasFile;
 
-        // File row (borderless track strip when loaded)
-        this._pickFileLabel.text = 'Open file…';
-        this._fileRow.visible = Boolean(st.has_file);
-        this._clearFileBtn.visible = Boolean(st.has_file);
-        if (st.has_file) {
+        if (hasFile) {
             this._fileRow.style_class = st.is_file
-                ? 'zenhush-track-strip active'
-                : 'zenhush-track-strip';
+                ? 'zenhush-local-slot active'
+                : 'zenhush-local-slot';
             const fullName = st.file_title || 'Local track';
-            this._trackNameLabel.text = trunc(fullName, 20);
+            this._trackNameLabel.text = trunc(fullName, 17);
             this._fileSelectBtn.has_tooltip = true;
             this._fileSelectBtn.tooltip_text = `Play ${fullName}`;
             this._lockIcon.icon_name = st.locked_default
@@ -1155,6 +1195,15 @@ class ZenhushIndicator extends PanelMenu.Button {
                 ? 'Locked as startup default — click to unlock'
                 : 'Lock as startup default even after playing built-in sounds';
         }
+
+        for (let i = 0; i < this._soundBtns.length; i++) {
+            const active = !st.is_file && st.sound_idx === i;
+            this._soundBtns[i].style_class = active ? 'zenhush-pad active' : 'zenhush-pad';
+            this._soundBars[i].opacity = active ? 255 : 0;
+        }
+
+        // 1-Click Sleep Timer Presets Row
+        this._syncTimerPresets(st.timer_minutes || 0, st.timer_remaining_secs);
 
         // Toggle Switch Footer
         this._autostartBtn.style_class = st.autostart
@@ -1290,19 +1339,24 @@ export default class ZenhushTopBarExtension extends Extension {
     }
 
     pub fn is_active() -> bool {
-        let Ok(conn) = zbus::blocking::Connection::session() else {
-            return false;
-        };
-        let Ok(msg) = conn.call_method(
-            Some("org.gnome.Shell.Extensions"),
-            "/org/gnome/Shell/Extensions",
-            Some("org.gnome.Shell.Extensions"),
-            "GetExtensionInfo",
-            &(UUID,),
-        ) else {
-            return false;
-        };
-        let Ok(info) = msg.body().deserialize::<HashMap<String, OwnedValue>>() else {
+        let info = dbus_block_on(async {
+            let conn = Connection::session().await.ok()?;
+            let msg = conn
+                .call_method(
+                    Some("org.gnome.Shell.Extensions"),
+                    "/org/gnome/Shell/Extensions",
+                    Some("org.gnome.Shell.Extensions"),
+                    "GetExtensionInfo",
+                    &(UUID,),
+                )
+                .await
+                .ok()?;
+            msg.body()
+                .deserialize::<HashMap<String, OwnedVariant>>()
+                .ok()
+        })
+        .flatten();
+        let Some(info) = info else {
             return false;
         };
         if let Some(state_val) = info.get("state") {
@@ -1364,27 +1418,33 @@ export default class ZenhushTopBarExtension extends Extension {
 
     fn enable_extension_dbus() -> bool {
         ensure_gsettings_enabled();
-        if let Ok(conn) = zbus::blocking::Connection::session() {
-            let _ = conn.call_method(
-                Some("org.gnome.Shell.Extensions"),
-                "/org/gnome/Shell/Extensions",
-                Some("org.gnome.Shell.Extensions"),
-                "ReloadExtension",
-                &(UUID,),
-            );
-            if let Ok(reply) = conn.call_method(
-                Some("org.gnome.Shell.Extensions"),
-                "/org/gnome/Shell/Extensions",
-                Some("org.gnome.Shell.Extensions"),
-                "EnableExtension",
-                &(UUID,),
-            ) {
-                if let Ok(ok) = reply.body().deserialize::<bool>() {
-                    if ok {
-                        return true;
-                    }
-                }
-            }
+        let enabled = dbus_block_on(async {
+            let conn = Connection::session().await.ok()?;
+            let _ = conn
+                .call_method(
+                    Some("org.gnome.Shell.Extensions"),
+                    "/org/gnome/Shell/Extensions",
+                    Some("org.gnome.Shell.Extensions"),
+                    "ReloadExtension",
+                    &(UUID,),
+                )
+                .await;
+            let reply = conn
+                .call_method(
+                    Some("org.gnome.Shell.Extensions"),
+                    "/org/gnome/Shell/Extensions",
+                    Some("org.gnome.Shell.Extensions"),
+                    "EnableExtension",
+                    &(UUID,),
+                )
+                .await
+                .ok()?;
+            reply.body().deserialize::<bool>().ok()
+        })
+        .flatten()
+        .unwrap_or(false);
+        if enabled {
+            return true;
         }
         Command::new("gnome-extensions")
             .args(["enable", UUID])
@@ -1448,10 +1508,10 @@ export default class ZenhushTopBarExtension extends Extension {
                 .stderr(Stdio::null())
                 .status();
         }
-        if let Some(dir) = ext_dir() {
-            if dir.exists() {
-                fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
-            }
+        if let Some(dir) = ext_dir()
+            && dir.exists()
+        {
+            fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         }
         Ok("Removed GNOME Top-Bar Popover extension".to_string())
     }

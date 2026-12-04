@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::synth::{
-    FileTone, Sound, DEFAULT_DEPTH, DEFAULT_LAYER_MIX, DEFAULT_RUMBLE, DEFAULT_VOLUME,
+    DEFAULT_DEPTH, DEFAULT_LAYER_MIX, DEFAULT_RUMBLE, DEFAULT_VOLUME, FileTone, Sound,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]

@@ -61,10 +61,10 @@ fn open_daemon_log_stderr() -> Stdio {
         return Stdio::null();
     }
     let log_path = base.join("zenhush.log");
-    if let Ok(meta) = std::fs::metadata(&log_path) {
-        if meta.len() > 262_144 {
-            let _ = std::fs::rename(&log_path, base.join("zenhush.log.1"));
-        }
+    if let Ok(meta) = std::fs::metadata(&log_path)
+        && meta.len() > 262_144
+    {
+        let _ = std::fs::rename(&log_path, base.join("zenhush.log.1"));
     }
     std::fs::OpenOptions::new()
         .create(true)
@@ -142,10 +142,10 @@ fn run_ui_window() {
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
-    if let Some([x, y]) = loaded.saved_pos {
-        if loaded.dock_anchor == settings::DockAnchor::Free {
-            viewport = viewport.with_position(egui::pos2(x, y));
-        }
+    if let Some([x, y]) = loaded.saved_pos
+        && loaded.dock_anchor == settings::DockAnchor::Free
+    {
+        viewport = viewport.with_position(egui::pos2(x, y));
     }
 
     let options = eframe::NativeOptions {
@@ -204,7 +204,30 @@ fn run_ui_window() {
     }
 }
 
+fn configure_linux_audio_metadata() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: invoked synchronously at the top of `main()` before any worker threads exist.
+    unsafe {
+        if std::env::var_os("PULSE_PROP_application.name").is_none() {
+            std::env::set_var("PULSE_PROP_application.name", "Zenhush");
+        }
+        if std::env::var_os("PULSE_PROP_application.icon_name").is_none() {
+            std::env::set_var("PULSE_PROP_application.icon_name", "zenhush");
+        }
+        if std::env::var_os("PULSE_PROP_media.role").is_none() {
+            std::env::set_var("PULSE_PROP_media.role", "music");
+        }
+        if std::env::var_os("PIPEWIRE_PROPS").is_none() {
+            std::env::set_var(
+                "PIPEWIRE_PROPS",
+                "{ application.name = \"Zenhush\" application.icon-name = \"zenhush\" media.role = \"Music\" node.name = \"zenhush\" }",
+            );
+        }
+    }
+}
+
 fn main() {
+    configure_linux_audio_metadata();
     let cli = ipc::parse_cli();
     if cli.version_requested {
         println!("zenhush {}", env!("CARGO_PKG_VERSION"));
