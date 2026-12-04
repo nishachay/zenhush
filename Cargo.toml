@@ -1,6 +1,6 @@
 [package]
 name = "zenhush"
-version = "1.3.0"
+version = "1.3.1"
 edition = "2021"
 description = "Zenhush — lightweight top-bar & notch focus audio machine (live stereo soundscapes, atmosphere layering, locked local tracks)"
 license = "MIT"

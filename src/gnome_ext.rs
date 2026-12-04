@@ -15,14 +15,14 @@ mod linux {
     use zbus::zvariant::OwnedValue;
 
     const UUID: &str = "zenhush@zenhush.app";
-    const EXT_VERSION: u32 = 7;
+    const EXT_VERSION: u32 = 8;
 
     const METADATA_JSON: &str = r#"{
   "uuid": "zenhush@zenhush.app",
   "name": "Zenhush",
   "description": "Minimal focus audio player directly in your GNOME top bar.",
   "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
-  "version": 7
+  "version": 8
 }
 "#;
 
@@ -38,329 +38,399 @@ mod linux {
   spacing: 6px;
   padding: 2px 10px 2px 8px;
   border-radius: 99px;
-  background-color: rgba(255, 248, 238, 0.06);
-  border: 1px solid rgba(255, 248, 238, 0.10);
+  background-color: rgba(255, 248, 238, 0.07);
+  border: 1px solid rgba(255, 248, 238, 0.11);
   transition-duration: 120ms;
 }
 .zenhush-panel-pill.playing {
-  background-color: rgba(200, 130, 62, 0.22);
-  border-color: rgba(226, 168, 108, 0.55);
+  background-color: rgba(209, 135, 66, 0.20);
+  border-color: rgba(229, 169, 110, 0.48);
 }
 .zenhush-panel-icon {
-  color: rgba(245, 239, 230, 0.88);
+  color: rgba(246, 240, 232, 0.90);
 }
 .zenhush-panel-pill.playing .zenhush-panel-icon {
-  color: #E2A86C;
-}
-.zenhush-panel-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 99px;
-  background-color: #E2A86C;
+  color: #E5A96E;
 }
 .zenhush-panel-label {
   font-size: 12px;
   font-weight: 600;
   font-feature-settings: "tnum";
+  color: #EAE3D8;
+}
+.zenhush-panel-pill.playing .zenhush-panel-label {
+  color: #F6D5AC;
 }
 
-.zenhush-menu-item {
+/* Single outer popover silhouette (eliminates GNOME grey outer box-in-box) */
+.zenhush-menu-shell {
+  -arrow-background-color: #171412;
+  -arrow-border-color: rgba(255, 244, 230, 0.11);
+  -arrow-border-width: 1px;
+  -arrow-border-radius: 16px;
+}
+.zenhush-menu-shell .popup-menu-content,
+.zenhush-menu-box {
+  background-color: transparent;
+  border: none;
+  box-shadow: none;
   padding: 0;
   margin: 0;
 }
-
-.zenhush-menu-root {
-  width: 320px;
-  margin: 2px;
-  padding: 14px;
-  spacing: 16px;
-  border-radius: 14px;
-  background-color: #1A1714;
-  border: 1px solid rgba(255, 244, 230, 0.09);
+.zenhush-menu-item {
+  padding: 0;
+  margin: 0;
+  background-color: transparent;
 }
 
+.zenhush-menu-root {
+  width: 326px;
+  padding: 18px 18px 14px;
+  spacing: 14px;
+  border-radius: 15px;
+  background-color: #171412;
+  border: none;
+}
 .zenhush-menu-root.no-motion * {
   transition-duration: 0ms;
 }
 
-/* Primary instrument card: recessed obsidian stage */
+/* 1. Open Hero Header (zero card border) */
 .zenhush-hero {
-  padding: 12px 14px;
-  border-radius: 12px;
-  background-color: #24201B;
-  border: 1px solid rgba(255, 244, 230, 0.06);
+  padding: 2px;
   spacing: 12px;
 }
 .zenhush-eyebrow-row {
-  spacing: 8px;
+  spacing: 7px;
 }
-.zenhush-eyebrow {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: #ABA093;
-}
-.zenhush-status-badge {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 99px;
-  color: #B5ABA0;
-  background-color: rgba(255, 244, 230, 0.06);
-}
-.zenhush-status-badge.playing {
-  color: #F6D5AC;
-  background-color: rgba(200, 130, 62, 0.22);
-}
-.zenhush-title {
-  font-size: 16px;
-  font-weight: 700;
-  color: #F5EFE6;
-}
-.zenhush-subtitle {
-  font-size: 12px;
-  color: #B5ABA0;
-}
-.zenhush-subtitle.error {
-  color: #F2B880;
-}
-
-/* Sole solid-filled primary CTA per better-colors */
-.zenhush-play-btn {
-  width: 44px;
-  height: 44px;
-  border-radius: 99px;
-  background-color: #C8823E;
-  color: #14100C;
-  border: 1px solid rgba(246, 213, 172, 0.35);
-  transition-duration: 120ms;
-}
-.zenhush-play-btn:hover {
-  background-color: #D7914D;
-}
-.zenhush-play-btn:active {
-  background-color: #B47232;
-}
-.zenhush-play-btn:focus {
-  box-shadow: 0 0 0 2px #F5EFE6;
-}
-
-.zenhush-grid-wrap {
-  spacing: 6px;
-}
-
-.zenhush-chip {
-  min-height: 32px;
-  padding: 7px 6px;
-  border-radius: 9px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #EAE3D8;
-  background-color: #2A2520;
-  border: 1px solid rgba(255, 244, 230, 0.06);
-  transition-duration: 120ms;
-}
-.zenhush-chip:hover {
-  background-color: #342E28;
-  color: #F5EFE6;
-}
-.zenhush-chip:focus {
-  box-shadow: 0 0 0 2px #F5EFE6;
-}
-.zenhush-chip.active {
-  background-color: #33261A;
-  border-color: #C8823E;
-  color: #F6D5AC;
-}
-.zenhush-chip.active:hover {
-  background-color: #3D2D1E;
-  color: #F6D5AC;
-}
-
-/* Mix volume group */
-.zenhush-vol-block {
-  spacing: 4px;
-}
-.zenhush-vol-caption-row {
-  spacing: 6px;
-}
-.zenhush-vol-caption {
-  font-size: 11px;
-  font-weight: 500;
-  color: #ABA093;
-}
-.zenhush-vol-row {
-  spacing: 8px;
-}
-.zenhush-icon-btn {
-  min-width: 28px;
-  min-height: 28px;
-  padding: 6px;
-  border-radius: 8px;
-  color: #D4CBC0;
-  background-color: rgba(255, 244, 230, 0.04);
-  border: 1px solid rgba(255, 244, 230, 0.05);
-  transition-duration: 120ms;
-}
-.zenhush-icon-btn:hover {
-  background-color: rgba(255, 244, 230, 0.11);
-  color: #F5EFE6;
-}
-.zenhush-icon-btn:focus {
-  box-shadow: 0 0 0 2px #F5EFE6;
-}
-.zenhush-icon-btn.active {
-  background-color: #33261A;
-  border-color: #C8823E;
-  color: #F6D5AC;
-}
-.zenhush-vol-hit {
-  height: 28px;
-  min-height: 28px;
-  border-radius: 8px;
-}
-.zenhush-vol-hit:focus {
-  box-shadow: 0 0 0 2px #F5EFE6;
-}
-.zenhush-vol-track {
-  border-radius: 99px;
-  background-color: rgba(255, 244, 230, 0.14);
-}
-.zenhush-vol-fill {
-  border-radius: 99px;
-  background-color: #C8823E;
-}
-.zenhush-vol-fill.muted {
-  background-color: rgba(176, 167, 154, 0.45);
-}
-.zenhush-vol-knob {
-  border-radius: 99px;
-  background-color: #F5EFE6;
-  border: 2px solid #C8823E;
-}
-.zenhush-vol-knob.muted {
-  background-color: #B0A69A;
-  border-color: #6B6257;
-}
-.zenhush-vol-pct {
-  font-size: 12px;
-  font-weight: 600;
-  font-feature-settings: "tnum";
-  color: #EAE3D8;
-  min-width: 38px;
-  text-align: right;
-}
-
-.zenhush-action-pill {
-  min-height: 32px;
-  padding: 7px 10px;
-  border-radius: 9px;
-  font-size: 12px;
-  font-weight: 600;
-  font-feature-settings: "tnum";
-  color: #EAE3D8;
-  background-color: #2A2520;
-  border: 1px solid rgba(255, 244, 230, 0.06);
-  transition-duration: 120ms;
-}
-.zenhush-action-pill:hover {
-  background-color: #342E28;
-  color: #F5EFE6;
-}
-.zenhush-action-pill:focus {
-  box-shadow: 0 0 0 2px #F5EFE6;
-}
-.zenhush-action-pill.active {
-  background-color: #33261A;
-  border-color: #C8823E;
-  color: #F6D5AC;
-}
-
-/* Concentric radii: outer 10px = inner 5px + padding 5px */
-.zenhush-file-row {
-  spacing: 6px;
-  padding: 5px 8px;
-  border-radius: 10px;
-  background-color: #24201B;
-  border: 1px solid rgba(255, 244, 230, 0.08);
-  transition-duration: 120ms;
-}
-.zenhush-file-row.active {
-  border-color: rgba(200, 130, 62, 0.7);
-  background-color: rgba(200, 130, 62, 0.12);
-}
-.zenhush-file-name {
-  min-height: 26px;
-  padding: 3px 6px 3px 4px;
-  border-radius: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #F5EFE6;
-}
-.zenhush-file-name:hover {
-  background-color: rgba(255, 244, 230, 0.07);
-}
-.zenhush-file-name:focus {
-  box-shadow: 0 0 0 2px #F5EFE6;
-}
-.zenhush-lock-pill {
-  min-height: 26px;
-  padding: 4px 10px 4px 8px;
-  border-radius: 5px;
-  font-size: 11px;
-  font-weight: 600;
-  color: #D4CBC0;
-  background-color: rgba(255, 244, 230, 0.08);
-  border: 1px solid rgba(255, 244, 230, 0.08);
-  transition-duration: 120ms;
-}
-.zenhush-lock-pill:hover {
-  background-color: rgba(255, 244, 230, 0.15);
-  color: #F5EFE6;
-}
-.zenhush-lock-pill:focus {
-  box-shadow: 0 0 0 2px #F5EFE6;
-}
-.zenhush-lock-pill.locked {
-  background-color: #33261A;
-  border-color: #C8823E;
-  color: #F6D5AC;
-}
-
-.zenhush-footer {
-  spacing: 8px;
-}
-.zenhush-footer-pill {
-  min-height: 28px;
-  padding: 5px 10px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 500;
-  color: #B0A69A;
-  background-color: rgba(255, 244, 230, 0.04);
-  border: 1px solid rgba(255, 244, 230, 0.07);
-  transition-duration: 120ms;
-}
-.zenhush-footer-pill:hover {
-  color: #F5EFE6;
-  background-color: rgba(255, 244, 230, 0.09);
-}
-.zenhush-footer-pill:focus {
-  box-shadow: 0 0 0 2px #F5EFE6;
-}
-.zenhush-footer-pill.on {
-  color: #F6D5AC;
-  background-color: rgba(200, 130, 62, 0.14);
-  border-color: rgba(200, 130, 62, 0.55);
-}
-.zenhush-switch-dot {
+.zenhush-eyebrow-dot {
   width: 6px;
   height: 6px;
   border-radius: 99px;
   background-color: #6B6257;
 }
-.zenhush-footer-pill.on .zenhush-switch-dot {
+.zenhush-eyebrow-dot.playing {
+  background-color: #D7904B;
+}
+.zenhush-eyebrow {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #9A9084;
+}
+.zenhush-title {
+  font-size: 16.5px;
+  font-weight: 700;
+  color: #F6F0E8;
+}
+.zenhush-subtitle {
+  font-size: 12px;
+  color: #A69C90;
+}
+.zenhush-subtitle.error {
+  color: #F2B880;
+}
+
+/* Sole solid-filled primary CTA */
+.zenhush-play-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 99px;
   background-color: #C8823E;
+  background-gradient-direction: vertical;
+  background-gradient-start: #DC9752;
+  background-gradient-end: #C47D39;
+  color: #16110C;
+  border: 1px solid rgba(255, 240, 220, 0.30);
+  transition-duration: 120ms;
+}
+.zenhush-play-btn:hover {
+  background-gradient-start: #E4A15D;
+  background-gradient-end: #CD8642;
+}
+.zenhush-play-btn:active {
+  background-gradient-start: #BA7533;
+  background-gradient-end: #A96728;
+}
+.zenhush-play-btn:focus {
+  box-shadow: 0 0 0 2px #F5EFE6;
+}
+
+/* 2. Unified 2x4 Soundscape Bank (zero individual boxes) */
+.zenhush-bank {
+  background-color: #211D19;
+  border-radius: 12px;
+  padding: 5px;
+  spacing: 3px;
+}
+.zenhush-pad {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 4px;
+  border-radius: 8px;
+  border: none;
+  background-color: transparent;
+  color: #ABA195;
+  font-size: 12px;
+  font-weight: 500;
+  transition-duration: 120ms;
+}
+.zenhush-pad:hover {
+  background-color: rgba(255, 244, 230, 0.055);
+  color: #EAE3D8;
+}
+.zenhush-pad:focus {
+  box-shadow: 0 0 0 2px #F5EFE6;
+}
+.zenhush-pad.active {
+  background-color: #33271B;
+  color: #F6D5AC;
+  font-weight: 700;
+}
+.zenhush-pad.active:hover {
+  background-color: #3C2D1F;
+  color: #F6D5AC;
+}
+.zenhush-pad-label {
+  font-size: 12px;
+}
+.zenhush-pad-bar {
+  width: 12px;
+  height: 2px;
+  border-radius: 99px;
+  background-color: #D7904B;
+}
+
+/* 3. Control-Center Mix Fader (28px height baked into CSS so track never collapses) */
+.zenhush-mix-block {
+  spacing: 7px;
+}
+.zenhush-mix-header {
+  padding: 0 2px;
+}
+.zenhush-mix-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #B4AAA0;
+}
+.zenhush-mix-hint {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #7D7469;
+}
+.zenhush-mix-row {
+  spacing: 10px;
+}
+.zenhush-fader-pill {
+  height: 28px;
+  min-height: 28px;
+  min-width: 180px;
+  border-radius: 9px;
+  background-color: #231F1B;
+}
+.zenhush-fader-pill:focus {
+  box-shadow: 0 0 0 2px #F5EFE6;
+}
+.zenhush-fader-fill {
+  height: 28px;
+  min-height: 28px;
+  border-radius: 9px 3px 3px 9px;
+  background-color: #C47D39;
+  background-gradient-direction: horizontal;
+  background-gradient-start: #9C612B;
+  background-gradient-end: #CC8440;
+}
+.zenhush-fader-fill.full {
+  border-radius: 9px;
+}
+.zenhush-fader-fill.muted {
+  background-color: rgba(176, 167, 154, 0.28);
+  background-gradient-direction: none;
+}
+.zenhush-fader-cap {
+  width: 3px;
+  height: 16px;
+  border-radius: 99px;
+  background-color: #FFF4E6;
+}
+.zenhush-fader-mute {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background-color: transparent;
+  color: #F6EFE6;
+}
+.zenhush-fader-mute:hover {
+  background-color: rgba(255, 244, 230, 0.12);
+}
+.zenhush-fader-mute:focus {
+  box-shadow: 0 0 0 2px #F5EFE6;
+}
+.zenhush-fader-mute.muted {
+  color: #B0A69A;
+}
+.zenhush-vol-pct {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+  color: #F5EFE6;
+  min-width: 38px;
+  text-align: right;
+}
+.zenhush-vol-pct.muted {
+  color: #B0A69A;
+}
+
+/* Hairline divider + borderless inline utility row */
+.zenhush-hairline {
+  height: 1px;
+  min-height: 1px;
+  background-color: rgba(255, 244, 230, 0.065);
+}
+.zenhush-util-row {
+  padding: 2px 0;
+}
+.zenhush-util-btn {
+  padding: 5px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+  color: #CFC6BA;
+  background-color: transparent;
+  border: none;
+  transition-duration: 120ms;
+}
+.zenhush-util-btn:hover {
+  background-color: rgba(255, 244, 230, 0.06);
+  color: #F5EFE6;
+}
+.zenhush-util-btn:focus {
+  box-shadow: 0 0 0 2px #F5EFE6;
+}
+.zenhush-util-btn.active {
+  color: #F6D5AC;
+  background-color: rgba(200, 130, 62, 0.14);
+}
+.zenhush-util-btn.subtle {
+  color: #B4AAA0;
+}
+
+/* Streamlined Local Track Strip (borderless, no nested boxes) */
+.zenhush-track-strip {
+  spacing: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background-color: #1F1B18;
+  border: none;
+  transition-duration: 120ms;
+}
+.zenhush-track-strip.active {
+  background-color: rgba(200, 130, 62, 0.09);
+}
+.zenhush-track-select {
+  padding: 2px 4px 2px 0;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #F2EAE0;
+  background-color: transparent;
+}
+.zenhush-track-select:hover {
+  color: #F6D5AC;
+}
+.zenhush-track-select:focus {
+  box-shadow: 0 0 0 2px #F5EFE6;
+}
+.zenhush-track-note {
+  color: #D7904B;
+}
+.zenhush-inline-action {
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #8E8478;
+  background-color: transparent;
+  border: none;
+  transition-duration: 120ms;
+}
+.zenhush-inline-action:hover {
+  background-color: rgba(255, 244, 230, 0.07);
+  color: #F5EFE6;
+}
+.zenhush-inline-action:focus {
+  box-shadow: 0 0 0 2px #F5EFE6;
+}
+.zenhush-inline-action.locked {
+  color: #E5A96E;
+}
+.zenhush-inline-x {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: #8E8478;
+  background-color: transparent;
+}
+.zenhush-inline-x:hover {
+  background-color: rgba(255, 244, 230, 0.09);
+  color: #F5EFE6;
+}
+.zenhush-inline-x:focus {
+  box-shadow: 0 0 0 2px #F5EFE6;
+}
+
+/* Quiet Switch Footer */
+.zenhush-footer {
+  padding: 2px 2px 0;
+}
+.zenhush-switch-btn {
+  padding: 3px 6px 3px 0;
+  border-radius: 7px;
+  font-size: 11.5px;
+  color: #8B8176;
+  background-color: transparent;
+}
+.zenhush-switch-btn:hover {
+  color: #EAE3D8;
+}
+.zenhush-switch-btn:focus {
+  box-shadow: 0 0 0 2px #F5EFE6;
+}
+.zenhush-switch-btn.on {
+  color: #E6DDD0;
+}
+.zenhush-switch-track {
+  width: 24px;
+  height: 14px;
+  border-radius: 99px;
+  padding: 2px;
+  background-color: #2C2722;
+  transition-duration: 120ms;
+}
+.zenhush-switch-btn.on .zenhush-switch-track {
+  background-color: #C47D39;
+}
+.zenhush-switch-knob {
+  width: 10px;
+  height: 10px;
+  border-radius: 99px;
+  background-color: #F5EFE6;
+}
+.zenhush-quit-link {
+  padding: 3px 6px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #9A9084;
+  background-color: transparent;
+}
+.zenhush-quit-link:hover {
+  background-color: rgba(255, 244, 230, 0.06);
+  color: #F5EFE6;
+}
+.zenhush-quit-link:focus {
+  box-shadow: 0 0 0 2px #F5EFE6;
 }
 "#;
 
@@ -461,6 +531,9 @@ class ZenhushIndicator extends PanelMenu.Button {
     }
 
     _buildMenu() {
+        this.menu.actor.add_style_class_name('zenhush-menu-shell');
+        this.menu.box.add_style_class_name('zenhush-menu-box');
+
         const containerItem = new PopupMenu.PopupBaseMenuItem({
             reactive: false,
             can_focus: false,
@@ -475,7 +548,7 @@ class ZenhushIndicator extends PanelMenu.Button {
         });
         const root = this._root;
 
-        // 1. Hero Stage: Eyebrow + Status Badge + Title/Subtitle + Sole Primary Copper Play Button
+        // 1. Open Hero Header (no card border)
         const hero = new St.BoxLayout({
             style_class: 'zenhush-hero',
             x_expand: true,
@@ -490,9 +563,17 @@ class ZenhushIndicator extends PanelMenu.Button {
             style_class: 'zenhush-eyebrow-row',
             y_align: Clutter.ActorAlign.CENTER,
         });
-        eyebrowRow.add_child(new St.Label({text: 'ZENHUSH', style_class: 'zenhush-eyebrow'}));
-        this._statusBadge = new St.Label({text: 'Ready', style_class: 'zenhush-status-badge'});
-        eyebrowRow.add_child(this._statusBadge);
+        this._eyebrowDot = new St.Widget({
+            style_class: 'zenhush-eyebrow-dot',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._eyebrowLabel = new St.Label({
+            text: 'READY · ZENHUSH',
+            style_class: 'zenhush-eyebrow',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        eyebrowRow.add_child(this._eyebrowDot);
+        eyebrowRow.add_child(this._eyebrowLabel);
 
         this._titleLabel = new St.Label({text: 'Brown Noise', style_class: 'zenhush-title'});
         this._subtitleLabel = new St.Label({text: 'Deep and warm', style_class: 'zenhush-subtitle'});
@@ -502,7 +583,7 @@ class ZenhushIndicator extends PanelMenu.Button {
 
         this._playIcon = new St.Icon({
             icon_name: 'media-playback-start-symbolic',
-            icon_size: 18,
+            icon_size: 16,
             translation_x: 1.5,
         });
         this._playBtn = new St.Button({
@@ -518,91 +599,143 @@ class ZenhushIndicator extends PanelMenu.Button {
         hero.add_child(this._playBtn);
         root.add_child(hero);
 
-        // 2. Homogeneous 4x2 Sound Grid (tight 6px internal gap vs 16px external group gap)
-        const gridWrap = new St.BoxLayout({
+        // 2. Unified 2x4 Recessed Soundscape Bank (zero individual boxes)
+        const bank = new St.BoxLayout({
             vertical: true,
-            style_class: 'zenhush-grid-wrap',
+            style_class: 'zenhush-bank',
             x_expand: true,
         });
         this._soundBtns = [];
+        this._soundBars = [];
         for (let r = 0; r < 2; r++) {
             const row = new St.Widget({
                 x_expand: true,
                 layout_manager: new Clutter.BoxLayout({
                     orientation: Clutter.Orientation.HORIZONTAL,
                     homogeneous: true,
-                    spacing: 6,
+                    spacing: 3,
                 }),
             });
             for (let c = 0; c < 4; c++) {
                 const idx = r * 4 + c;
+                const inner = new St.BoxLayout({
+                    vertical: true,
+                    x_expand: true,
+                    y_align: Clutter.ActorAlign.CENTER,
+                    style: 'spacing: 3px;',
+                });
+                // Equal top & bottom slots keep text baseline 100% identical whether active or idle
+                const topSpacer = new St.Widget({height: 2, x_align: Clutter.ActorAlign.CENTER});
+                const lbl = new St.Label({
+                    text: SOUNDS[idx],
+                    style_class: 'zenhush-pad-label',
+                    x_align: Clutter.ActorAlign.CENTER,
+                });
+                const bar = new St.Widget({
+                    style_class: 'zenhush-pad-bar',
+                    width: 12,
+                    height: 2,
+                    opacity: 0,
+                    x_align: Clutter.ActorAlign.CENTER,
+                });
+                inner.add_child(topSpacer);
+                inner.add_child(lbl);
+                inner.add_child(bar);
+
                 const btn = new St.Button({
-                    label: SOUNDS[idx],
-                    style_class: 'zenhush-chip',
+                    child: inner,
+                    style_class: 'zenhush-pad',
                     can_focus: true,
+                    accessible_name: SOUNDS[idx],
                     x_expand: true,
                 });
                 btn.connect('clicked', () => {
                     this._callCtrl('SelectSound', new GLib.Variant('(u)', [idx]));
                 });
                 this._soundBtns.push(btn);
+                this._soundBars.push(bar);
                 row.add_child(btn);
             }
-            gridWrap.add_child(row);
+            bank.add_child(row);
         }
-        root.add_child(gridWrap);
+        root.add_child(bank);
 
-        // 3. Independent App Mix Volume (Clutter.FixedLayout prevents BinLayout knob overflow)
-        const volBlock = new St.BoxLayout({
+        // 3. Control-Center Capsule Mix Fader (28px height baked into CSS + clip_to_allocation)
+        const mixBlock = new St.BoxLayout({
             vertical: true,
-            style_class: 'zenhush-vol-block',
+            style_class: 'zenhush-mix-block',
             x_expand: true,
         });
-        const volCaption = new St.Label({
-            text: 'App mix (separate from system volume)',
-            style_class: 'zenhush-vol-caption',
+        const mixHeader = new St.BoxLayout({
+            style_class: 'zenhush-mix-header',
+            x_expand: true,
         });
-        volBlock.add_child(volCaption);
+        mixHeader.add_child(new St.Label({
+            text: 'App Mix Volume',
+            style_class: 'zenhush-mix-title',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+        }));
+        mixHeader.add_child(new St.Label({
+            text: 'Independent of system',
+            style_class: 'zenhush-mix-hint',
+            x_align: Clutter.ActorAlign.END,
+        }));
+        mixBlock.add_child(mixHeader);
 
-        const volRow = new St.BoxLayout({
-            style_class: 'zenhush-vol-row',
+        const mixRow = new St.BoxLayout({
+            style_class: 'zenhush-mix-row',
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this._muteIcon = new St.Icon({
-            icon_name: 'audio-volume-high-symbolic',
-            icon_size: 15,
-        });
-        this._muteBtn = new St.Button({
-            style_class: 'zenhush-icon-btn',
-            child: this._muteIcon,
-            can_focus: true,
-            accessible_name: 'Mute Zenhush audio',
-        });
-        this._muteBtn.connect('clicked', () => this._callCtrl('ToggleMute', null));
 
         this._volHit = new St.Widget({
-            style_class: 'zenhush-vol-hit',
+            style_class: 'zenhush-fader-pill',
             x_expand: true,
             height: 28,
+            clip_to_allocation: true,
             y_align: Clutter.ActorAlign.CENTER,
             reactive: true,
             can_focus: true,
             accessible_role: Atk.Role.SLIDER,
-            accessible_name: 'App mix volume, separate from system volume',
+            accessible_name: 'App mix volume, independent of system volume',
             layout_manager: new Clutter.FixedLayout(),
         });
-        this._volTrack = new St.Widget({style_class: 'zenhush-vol-track'});
-        this._volFill = new St.Widget({style_class: 'zenhush-vol-fill'});
-        this._volKnob = new St.Widget({style_class: 'zenhush-vol-knob'});
-        this._volHit.add_child(this._volTrack);
+        this._volFill = new St.Widget({
+            style_class: 'zenhush-fader-fill',
+            height: 28,
+        });
+        this._volCap = new St.Widget({
+            style_class: 'zenhush-fader-cap',
+            width: 3,
+            height: 16,
+        });
+        this._muteIcon = new St.Icon({
+            icon_name: 'audio-volume-high-symbolic',
+            icon_size: 14,
+        });
+        this._muteBtn = new St.Button({
+            style_class: 'zenhush-fader-mute',
+            child: this._muteIcon,
+            width: 24,
+            height: 24,
+            can_focus: true,
+            accessible_name: 'Mute Zenhush app mix',
+        });
+        this._muteBtn.connect('clicked', () => this._callCtrl('ToggleMute', null));
+
         this._volHit.add_child(this._volFill);
-        this._volHit.add_child(this._volKnob);
+        this._volHit.add_child(this._volCap);
+        this._volHit.add_child(this._muteBtn);
 
         this._volHit.connect('notify::allocation', () => {
             this._updateVolumeBar(this._state.volume ?? 70, Boolean(this._state.muted));
         });
         this._volHit.connect('button-press-event', (_a, ev) => {
+            const src = ev.get_source();
+            if (src === this._muteBtn || this._muteBtn.contains(src)) {
+                return Clutter.EVENT_PROPAGATE;
+            }
             this._draggingVol = true;
             this._volHit.grab_key_focus();
             this._applyVolPointer(ev);
@@ -659,58 +792,87 @@ class ZenhushIndicator extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
         });
 
-        volRow.add_child(this._muteBtn);
-        volRow.add_child(this._volHit);
-        volRow.add_child(this._volPctLabel);
-        volBlock.add_child(volRow);
-        root.add_child(volBlock);
+        mixRow.add_child(this._volHit);
+        mixRow.add_child(this._volPctLabel);
+        mixBlock.add_child(mixRow);
+        root.add_child(mixBlock);
 
-        // 4. Homogeneous 2-Column Actions Row: Timer + Open File…
-        const actRow = new St.Widget({
+        // Hairline Divider
+        root.add_child(new St.Widget({style_class: 'zenhush-hairline', x_expand: true}));
+
+        // 4. Open Inline Utility Row (Timer + Open file…)
+        const utilRow = new St.BoxLayout({
+            style_class: 'zenhush-util-row',
             x_expand: true,
-            layout_manager: new Clutter.BoxLayout({
-                orientation: Clutter.Orientation.HORIZONTAL,
-                homogeneous: true,
-                spacing: 8,
-            }),
+            y_align: Clutter.ActorAlign.CENTER,
         });
+        const timerContent = new St.BoxLayout({
+            style: 'spacing: 6px;',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        timerContent.add_child(new St.Icon({
+            icon_name: 'alarm-symbolic',
+            icon_size: 13,
+        }));
+        this._timerLabel = new St.Label({
+            text: 'Timer · Off',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        timerContent.add_child(this._timerLabel);
         this._timerBtn = new St.Button({
-            label: 'Timer · Off',
-            style_class: 'zenhush-action-pill',
+            child: timerContent,
+            style_class: 'zenhush-util-btn',
             can_focus: true,
-            x_expand: true,
+            accessible_name: 'Cycle sleep timer',
+            x_align: Clutter.ActorAlign.START,
         });
         this._timerBtn.connect('clicked', () => this._callCtrl('CycleTimer', null));
 
+        const pickContent = new St.BoxLayout({
+            style: 'spacing: 6px;',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        pickContent.add_child(new St.Icon({
+            icon_name: 'folder-open-symbolic',
+            icon_size: 13,
+        }));
+        this._pickFileLabel = new St.Label({
+            text: 'Open file…',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        pickContent.add_child(this._pickFileLabel);
         this._pickFileBtn = new St.Button({
-            label: 'Open File…',
-            style_class: 'zenhush-action-pill',
+            child: pickContent,
+            style_class: 'zenhush-util-btn subtle',
             can_focus: true,
+            accessible_name: 'Open local audio file',
             x_expand: true,
+            x_align: Clutter.ActorAlign.END,
         });
         this._pickFileBtn.connect('clicked', () => {
             this.menu.close();
             this._callCtrl('PickFile', null);
         });
 
-        actRow.add_child(this._timerBtn);
-        actRow.add_child(this._pickFileBtn);
-        root.add_child(actRow);
+        utilRow.add_child(this._timerBtn);
+        utilRow.add_child(this._pickFileBtn);
+        root.add_child(utilRow);
 
-        // 5. Sleek Local Track Pill (visible only when a local file is loaded)
+        // 5. Streamlined Local Track Strip (borderless, no nested boxes)
         this._fileRow = new St.BoxLayout({
-            style_class: 'zenhush-file-row',
+            style_class: 'zenhush-track-strip',
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
             visible: false,
         });
         const trackContent = new St.BoxLayout({
-            style: 'spacing: 6px;',
+            style: 'spacing: 7px;',
             y_align: Clutter.ActorAlign.CENTER,
         });
         this._trackIcon = new St.Icon({
             icon_name: 'audio-x-generic-symbolic',
             icon_size: 13,
+            style_class: 'zenhush-track-note',
         });
         this._trackNameLabel = new St.Label({
             text: 'Local track',
@@ -720,7 +882,7 @@ class ZenhushIndicator extends PanelMenu.Button {
         trackContent.add_child(this._trackNameLabel);
         this._fileSelectBtn = new St.Button({
             child: trackContent,
-            style_class: 'zenhush-file-name',
+            style_class: 'zenhush-track-select',
             can_focus: true,
             x_expand: true,
             x_align: Clutter.ActorAlign.START,
@@ -736,10 +898,10 @@ class ZenhushIndicator extends PanelMenu.Button {
 
         this._lockIcon = new St.Icon({
             icon_name: 'changes-allow-symbolic',
-            icon_size: 12,
+            icon_size: 11,
         });
         const lockContent = new St.BoxLayout({
-            style: 'spacing: 5px;',
+            style: 'spacing: 4px;',
             y_align: Clutter.ActorAlign.CENTER,
         });
         lockContent.add_child(this._lockIcon);
@@ -751,7 +913,7 @@ class ZenhushIndicator extends PanelMenu.Button {
 
         this._lockBtn = new St.Button({
             child: lockContent,
-            style_class: 'zenhush-lock-pill',
+            style_class: 'zenhush-inline-action',
             can_focus: true,
         });
         this._lockBtn.connect('clicked', () => {
@@ -763,9 +925,9 @@ class ZenhushIndicator extends PanelMenu.Button {
             }
         });
 
-        const clearIcon = new St.Icon({icon_name: 'window-close-symbolic', icon_size: 13});
+        const clearIcon = new St.Icon({icon_name: 'window-close-symbolic', icon_size: 12});
         this._clearFileBtn = new St.Button({
-            style_class: 'zenhush-icon-btn',
+            style_class: 'zenhush-inline-x',
             child: clearIcon,
             can_focus: true,
             accessible_name: 'Remove local track',
@@ -777,24 +939,36 @@ class ZenhushIndicator extends PanelMenu.Button {
         this._fileRow.add_child(this._clearFileBtn);
         root.add_child(this._fileRow);
 
-        // 6. Tactile Footer Controls (distinct surfaces per better-layout)
-        const footer = new St.BoxLayout({style_class: 'zenhush-footer', x_expand: true});
-        const autostartBox = new St.BoxLayout({
-            style: 'spacing: 6px;',
+        // 6. Quiet Toggle Switch Footer
+        const footer = new St.BoxLayout({
+            style_class: 'zenhush-footer',
+            x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this._autostartDot = new St.Widget({
-            style_class: 'zenhush-switch-dot',
+        const switchContent = new St.BoxLayout({
+            style: 'spacing: 7px;',
             y_align: Clutter.ActorAlign.CENTER,
         });
-        autostartBox.add_child(this._autostartDot);
-        autostartBox.add_child(new St.Label({
+        this._switchTrack = new St.BoxLayout({
+            style_class: 'zenhush-switch-track',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._switchKnob = new St.Widget({
+            style_class: 'zenhush-switch-knob',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._switchTrack.add_child(this._switchKnob);
+        switchContent.add_child(this._switchTrack);
+        switchContent.add_child(new St.Label({
             text: 'Start at login',
             y_align: Clutter.ActorAlign.CENTER,
         }));
+
         this._autostartBtn = new St.Button({
-            child: autostartBox,
-            style_class: 'zenhush-footer-pill',
+            child: switchContent,
+            style_class: 'zenhush-switch-btn',
             can_focus: true,
             accessible_role: Atk.Role.CHECK_BOX,
             accessible_name: 'Start at login',
@@ -805,7 +979,7 @@ class ZenhushIndicator extends PanelMenu.Button {
 
         const quitBtn = new St.Button({
             label: 'Quit',
-            style_class: 'zenhush-footer-pill',
+            style_class: 'zenhush-quit-link',
             can_focus: true,
             accessible_name: 'Quit Zenhush',
             x_align: Clutter.ActorAlign.END,
@@ -827,9 +1001,8 @@ class ZenhushIndicator extends PanelMenu.Button {
     _applyVolPointer(event) {
         const [ex] = event.get_coords();
         const [tx] = this._volHit.get_transformed_position();
-        const knobW = 14;
-        const usable = Math.max(1, this._volHit.width - knobW);
-        const pct = Math.round(Math.max(0, Math.min(1, (ex - tx - knobW * 0.5) / usable)) * 100);
+        const w = Math.max(1, this._volHit.width);
+        const pct = Math.round(Math.max(0, Math.min(1, (ex - tx) / w)) * 100);
         this._state.volume = pct;
         this._state.muted = false;
         this._updateVolumeBar(pct, false);
@@ -837,33 +1010,38 @@ class ZenhushIndicator extends PanelMenu.Button {
     }
 
     _updateVolumeBar(pct, muted) {
-        const w = Math.round(this._volHit.width);
-        if (w <= 16) return;
-        const hitH = Math.max(28, Math.round(this._volHit.height));
-        const knobW = 14;
-        const trackH = 5;
-        const padX = Math.round(knobW * 0.5);
-        const trackW = Math.max(1, w - knobW);
+        const w = Math.round(this._volHit.width) || 242;
+        const h = Math.max(28, Math.round(this._volHit.height) || 28);
         const clamped = muted ? 0 : Math.max(0, Math.min(100, pct));
-        const knobX = Math.round((trackW * clamped) / 100);
-        const trackY = Math.round((hitH - trackH) * 0.5);
-        const knobY = Math.round((hitH - knobW) * 0.5);
+        const fillW = Math.round((w * clamped) / 100);
 
-        this._volTrack.set_position(padX, trackY);
-        this._volTrack.set_size(trackW, trackH);
+        this._volFill.set_position(0, 0);
+        this._volFill.set_size(fillW, h);
+        let fillCls = 'zenhush-fader-fill';
+        if (muted) fillCls += ' muted';
+        else if (clamped >= 97) fillCls += ' full';
+        this._volFill.style_class = fillCls;
+        this._volFill.visible = fillW > 0;
 
-        this._volFill.set_position(padX, trackY);
-        this._volFill.set_size(Math.max(0, knobX), trackH);
-        this._volFill.style_class = muted ? 'zenhush-vol-fill muted' : 'zenhush-vol-fill';
+        if (!muted && clamped > 2 && w > 12) {
+            const capX = Math.max(2, Math.min(w - 5, fillW - 5));
+            this._volCap.set_position(capX, Math.round((h - 16) * 0.5));
+            this._volCap.set_size(3, 16);
+            this._volCap.visible = true;
+        } else {
+            this._volCap.visible = false;
+        }
 
-        this._volKnob.set_position(knobX, knobY);
-        this._volKnob.set_size(knobW, knobW);
-        this._volKnob.style_class = muted ? 'zenhush-vol-knob muted' : 'zenhush-vol-knob';
+        this._muteBtn.set_position(2, Math.round((h - 24) * 0.5));
+        this._muteBtn.set_size(24, 24);
+        this._muteIcon.icon_name = (muted || clamped === 0)
+            ? 'audio-volume-muted-symbolic'
+            : 'audio-volume-high-symbolic';
+        this._muteBtn.accessible_name = muted ? 'Unmute Zenhush app mix' : 'Mute Zenhush app mix';
+        this._muteBtn.style_class = muted ? 'zenhush-fader-mute muted' : 'zenhush-fader-mute';
 
         this._volPctLabel.text = muted ? 'Mute' : `${pct}%`;
-        this._muteIcon.icon_name = muted ? 'audio-volume-muted-symbolic' : 'audio-volume-high-symbolic';
-        this._muteBtn.accessible_name = muted ? 'Unmute Zenhush audio' : 'Mute Zenhush audio';
-        this._muteBtn.style_class = muted ? 'zenhush-icon-btn active' : 'zenhush-icon-btn';
+        this._volPctLabel.style_class = muted ? 'zenhush-vol-pct muted' : 'zenhush-vol-pct';
     }
 
     applyState(st) {
@@ -881,16 +1059,23 @@ class ZenhushIndicator extends PanelMenu.Button {
             this._panelLabel.text = 'Zenhush';
         }
 
-        // Hero (up to 23 chars with true ellipsis, separated state pill & clean subtitle)
+        // Hero (up to 23 chars with true ellipsis, no card box)
+        this._eyebrowDot.style_class = st.playing
+            ? 'zenhush-eyebrow-dot playing'
+            : 'zenhush-eyebrow-dot';
+        this._eyebrowLabel.text = st.playing
+            ? 'PLAYING · FOCUS MIX'
+            : (st.has_played ? 'PAUSED · ZENHUSH' : 'READY · ZENHUSH');
+
         this._titleLabel.text = trunc(st.title, 23);
         this._titleLabel.has_tooltip = st.title && st.title.length > 23;
         this._titleLabel.tooltip_text = st.title || '';
-        const stateStr = st.playing ? 'Playing' : (st.has_played ? 'Paused' : 'Ready');
-        this._statusBadge.text = stateStr;
-        this._statusBadge.style_class = st.playing ? 'zenhush-status-badge playing' : 'zenhush-status-badge';
         if (st.audio_error) {
             this._subtitleLabel.text = trunc(st.audio_error, 32);
             this._subtitleLabel.style_class = 'zenhush-subtitle error';
+        } else if (st.is_file && st.locked_default) {
+            this._subtitleLabel.text = 'Locked default · Seamless loop';
+            this._subtitleLabel.style_class = 'zenhush-subtitle';
         } else {
             this._subtitleLabel.text = st.subtitle;
             this._subtitleLabel.style_class = 'zenhush-subtitle';
@@ -901,53 +1086,60 @@ class ZenhushIndicator extends PanelMenu.Button {
         this._playIcon.translation_x = st.playing ? 0 : 1.5;
         this._playBtn.accessible_name = st.playing ? 'Pause focus audio' : 'Play focus audio';
 
-        // Sound Grid (non-color indicator cue + tonal copper surface)
+        // Unified 2x4 Soundscape Bank (aligned baseline with 12x2 copper dash)
         for (let i = 0; i < this._soundBtns.length; i++) {
             const active = !st.is_file && st.sound_idx === i;
-            this._soundBtns[i].label = active ? `• ${SOUNDS[i]}` : SOUNDS[i];
-            this._soundBtns[i].style_class = active ? 'zenhush-chip active' : 'zenhush-chip';
+            this._soundBtns[i].style_class = active ? 'zenhush-pad active' : 'zenhush-pad';
+            this._soundBars[i].opacity = active ? 255 : 0;
         }
 
         // Volume
         this._updateVolumeBar(st.volume, st.muted);
 
-        // Timer button (tonal active state so Play stays sole primary solid fill)
+        // Timer button
         if (st.timer_remaining_secs && st.timer_remaining_secs > 0) {
-            this._timerBtn.label = `Timer · ${fmtTime(st.timer_remaining_secs)}`;
-            this._timerBtn.style_class = 'zenhush-action-pill active';
+            this._timerLabel.text = `Timer · ${fmtTime(st.timer_remaining_secs)}`;
+            this._timerBtn.style_class = 'zenhush-util-btn active';
         } else if (st.timer_minutes > 0) {
-            this._timerBtn.label = `Timer · ${st.timer_minutes}m`;
-            this._timerBtn.style_class = 'zenhush-action-pill active';
+            this._timerLabel.text = `Timer · ${st.timer_minutes}m`;
+            this._timerBtn.style_class = 'zenhush-util-btn active';
         } else {
-            this._timerBtn.label = 'Timer · Off';
-            this._timerBtn.style_class = 'zenhush-action-pill';
+            this._timerLabel.text = 'Timer · Off';
+            this._timerBtn.style_class = 'zenhush-util-btn';
         }
 
-        // File row (shown only when a local track is loaded)
-        this._pickFileBtn.label = st.has_file ? 'Open File…' : '+ My Audio…';
+        // File row (borderless track strip when loaded)
+        this._pickFileLabel.text = st.has_file ? 'Open file…' : '+ My audio…';
         this._fileRow.visible = Boolean(st.has_file);
         this._clearFileBtn.visible = Boolean(st.has_file);
         if (st.has_file) {
-            this._fileRow.style_class = st.is_file ? 'zenhush-file-row active' : 'zenhush-file-row';
+            this._fileRow.style_class = st.is_file
+                ? 'zenhush-track-strip active'
+                : 'zenhush-track-strip';
             const fullName = st.file_title || 'Local track';
-            this._trackNameLabel.text = trunc(fullName, 17);
+            this._trackNameLabel.text = trunc(fullName, 20);
             this._fileSelectBtn.has_tooltip = true;
             this._fileSelectBtn.tooltip_text = `Play ${fullName}`;
             this._lockIcon.icon_name = st.locked_default
                 ? 'changes-prevent-symbolic'
                 : 'changes-allow-symbolic';
-            this._lockLabel.text = st.locked_default ? 'Locked' : 'Set default';
-            this._lockBtn.style_class = st.locked_default ? 'zenhush-lock-pill locked' : 'zenhush-lock-pill';
+            this._lockLabel.text = st.locked_default ? 'Default' : 'Set default';
+            this._lockBtn.style_class = st.locked_default
+                ? 'zenhush-inline-action locked'
+                : 'zenhush-inline-action';
             this._lockBtn.has_tooltip = true;
             this._lockBtn.tooltip_text = st.locked_default
-                ? 'Locked: always opens Zenhush with this track on launch'
-                : 'Set as startup default even after playing built-in sounds';
+                ? 'Locked as startup default — click to unlock'
+                : 'Lock as startup default even after playing built-in sounds';
         }
 
-        // Footer toggle (settings describe the ON state)
+        // Toggle Switch Footer
         this._autostartBtn.style_class = st.autostart
-            ? 'zenhush-footer-pill on'
-            : 'zenhush-footer-pill';
+            ? 'zenhush-switch-btn on'
+            : 'zenhush-switch-btn';
+        this._switchKnob.x_align = st.autostart
+            ? Clutter.ActorAlign.END
+            : Clutter.ActorAlign.START;
         this._autostartBtn.accessible_name = st.autostart
             ? 'Start at login, enabled'
             : 'Start at login, disabled';

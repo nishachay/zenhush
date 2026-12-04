@@ -38,15 +38,15 @@ pub const LIGHT: Theme = Theme {
 };
 
 pub const DARK: Theme = Theme {
-    card: Color32::from_rgb(14, 12, 10),           // #0E0C0A
-    inset: Color32::from_rgb(28, 24, 20),          // #1C1814
-    text: Color32::from_rgb(245, 241, 234),        // #F5F1EA (17.3:1)
-    subtext: Color32::from_rgb(176, 167, 154),     // #B0A79A (7.4:1 on inset)
-    bar: Color32::from_rgb(66, 58, 49),            // #423A31
-    accent: Color32::from_rgb(200, 130, 62),       // #C8823E
-    accent_text: Color32::from_rgb(226, 168, 108), // #E2A86C (8.2:1 on inset)
-    on_accent: Color32::from_rgb(20, 16, 12),      // #14100C (6.06:1 on #C8823E)
-    edge: Color32::from_rgba_premultiplied(255, 255, 255, 22),
-    hover: Color32::from_rgb(38, 33, 28),     // #26211C
-    pressed: Color32::from_rgb(180, 114, 50), // #B47232
+    card: Color32::from_rgb(23, 20, 18),           // #171412
+    inset: Color32::from_rgb(33, 29, 25),          // #211D19
+    text: Color32::from_rgb(246, 240, 232),        // #F6F0E8
+    subtext: Color32::from_rgb(166, 156, 144),     // #A69C90
+    bar: Color32::from_rgb(51, 39, 27),            // #33271B
+    accent: Color32::from_rgb(209, 135, 66),       // #D18742
+    accent_text: Color32::from_rgb(246, 213, 172), // #F6D5AC
+    on_accent: Color32::from_rgb(22, 17, 12),      // #16110C
+    edge: Color32::from_rgba_premultiplied(255, 244, 230, 28),
+    hover: Color32::from_rgb(43, 38, 33),     // #2B2621
+    pressed: Color32::from_rgb(186, 117, 51), // #BA7533
 };
