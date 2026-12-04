@@ -228,10 +228,10 @@ impl ZenhushUiApp {
             ThemeMode::Light => LIGHT,
             ThemeMode::Dark => DARK,
             ThemeMode::Auto => {
-                if ctx.system_theme() == Some(egui::Theme::Dark) {
-                    DARK
-                } else {
+                if ctx.system_theme() == Some(egui::Theme::Light) {
                     LIGHT
+                } else {
+                    DARK
                 }
             }
         }
@@ -281,6 +281,7 @@ impl ZenhushUiApp {
             return;
         }
         let mut actions: Vec<i32> = Vec::new();
+        let shift_held = ctx.input(|i| i.modifiers.shift);
         ctx.input(|i| {
             if i.key_pressed(Key::Space) || i.key_pressed(Key::K) {
                 actions.push(0);
@@ -340,12 +341,14 @@ impl ZenhushUiApp {
                 1 => self.send(UiCmd::StepSound(-1)),
                 2 => self.send(UiCmd::StepSound(1)),
                 3 => {
-                    let v = self.snap.volume.saturating_add(5).min(100);
+                    let step = if shift_held { 1 } else { 5 };
+                    let v = self.snap.volume.saturating_add(step).min(100);
                     self.snap.volume = v;
                     self.send(UiCmd::SetVolume(v));
                 }
                 4 => {
-                    let v = self.snap.volume.saturating_sub(5);
+                    let step = if shift_held { 1 } else { 5 };
+                    let v = self.snap.volume.saturating_sub(step);
                     self.snap.volume = v;
                     self.send(UiCmd::SetVolume(v));
                 }
@@ -413,10 +416,10 @@ impl ZenhushUiApp {
 
             // 1. Open Hero Header (no card border; drag area spans eyebrow + window controls)
             ui.horizontal(|ui| {
-                ui.set_height(22.0);
+                ui.set_height(18.0);
                 let drag_w = (avail_w - 56.0).max(80.0);
                 let (drag_rect, drag_resp) =
-                    ui.allocate_exact_size(Vec2::new(drag_w, 22.0), Sense::click_and_drag());
+                    ui.allocate_exact_size(Vec2::new(drag_w, 18.0), Sense::click_and_drag());
                 if drag_resp.drag_started() {
                     self.snap.dock_anchor = DockAnchor::Free;
                     self.send(UiCmd::SetDockAnchor(DockAnchor::Free));
@@ -434,11 +437,11 @@ impl ZenhushUiApp {
                     dot_col,
                 );
                 let eyebrow_txt = if self.snap.playing {
-                    "PLAYING · FOCUS MIX"
+                    "PLAYING"
                 } else if self.snap.has_played {
-                    "PAUSED · ZENHUSH"
+                    "PAUSED"
                 } else {
-                    "READY · ZENHUSH"
+                    "READY"
                 };
                 dp.text(
                     Pos2::new(drag_rect.min.x + 12.0, drag_rect.center().y),
@@ -497,41 +500,44 @@ impl ZenhushUiApp {
             });
 
             ui.add_space(2.0);
-            ui.horizontal_centered(|ui| {
+            ui.horizontal(|ui| {
                 ui.set_height(46.0);
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 let text_w = (avail_w - 56.0).max(80.0);
                 let full_name = self.full_title();
 
-                ui.allocate_ui(Vec2::new(text_w, 46.0), |ui| {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::ZERO;
-                        let max_chars = ((text_w / 9.2).round() as usize).clamp(14, 34);
-                        let shown_title = truncate_chars(&full_name, max_chars);
-                        let title_resp = ui.label(
-                            RichText::new(&shown_title)
-                                .font(bold_font(16.5))
-                                .color(theme.text),
-                        );
-                        if full_name != shown_title {
-                            title_resp.on_hover_text(&full_name);
-                        }
-                        ui.add_space(3.0);
-                        let sub_color = if self.snap.audio_error.is_some() {
-                            theme.accent_text
-                        } else {
-                            theme.subtext
-                        };
-                        let sub_resp = ui.label(
-                            RichText::new(self.display_subtitle())
-                                .font(semibold_font(12.0))
-                                .color(sub_color),
-                        );
-                        if let Some(ref err) = self.snap.audio_error {
-                            sub_resp.on_hover_text(err);
-                        }
-                    });
-                });
+                let (text_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(text_w, 46.0), Sense::hover());
+                let max_chars = ((text_w / 9.2).round() as usize).clamp(14, 34);
+                let shown_title = truncate_chars(&full_name, max_chars);
+                let sub_str = self.display_subtitle();
+                let sub_color = if self.snap.audio_error.is_some() {
+                    theme.accent_text
+                } else {
+                    theme.subtext
+                };
+                let tp = ui.painter_at(text_rect);
+                tp.text(
+                    Pos2::new(text_rect.min.x, text_rect.min.y + 13.0),
+                    egui::Align2::LEFT_CENTER,
+                    &shown_title,
+                    bold_font(16.5),
+                    theme.text,
+                );
+                tp.text(
+                    Pos2::new(text_rect.min.x, text_rect.min.y + 34.0),
+                    egui::Align2::LEFT_CENTER,
+                    &sub_str,
+                    semibold_font(12.0),
+                    sub_color,
+                );
+                if full_name != shown_title {
+                    ui.interact(text_rect, ui.id().with("hero_tip"), Sense::hover())
+                        .on_hover_text(&full_name);
+                } else if let Some(ref err) = self.snap.audio_error {
+                    ui.interact(text_rect, ui.id().with("hero_err"), Sense::hover())
+                        .on_hover_text(err);
+                }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (play_rect, play_resp) =
@@ -710,28 +716,37 @@ impl ZenhushUiApp {
                 let shown_vol = if self.snap.muted { 0 } else { self.snap.volume };
                 let fill_w = (pill_rect.width() * (shown_vol as f32 / 100.0)).round();
                 if fill_w > 1.0 {
+                    // Clip liquid copper fill inside the 9px capsule so low & near-100% edges never bulge
+                    let fill_col = if self.snap.muted {
+                        theme.subtext.gamma_multiply(0.35)
+                    } else {
+                        theme.accent
+                    };
+                    let right_r = if shown_vol >= 97 { 9 } else { 3 };
                     let fill_rect =
                         Rect::from_min_size(pill_rect.min, Vec2::new(fill_w, pill_rect.height()));
                     sp.rect_filled(
                         fill_rect,
-                        CornerRadius::same(9),
-                        if self.snap.muted {
-                            theme.subtext.gamma_multiply(0.35)
-                        } else {
-                            theme.accent
+                        CornerRadius {
+                            nw: 9,
+                            sw: 9,
+                            ne: right_r,
+                            se: right_r,
                         },
+                        fill_col,
                     );
                 }
+                let cream = Color32::from_rgb(255, 244, 230);
                 if !self.snap.muted && shown_vol > 2 {
                     let cap_x = (pill_rect.min.x + fill_w - 4.0)
                         .clamp(pill_rect.min.x + 2.0, pill_rect.max.x - 5.0);
                     sp.rect_filled(
                         Rect::from_min_size(
                             Pos2::new(cap_x, pill_rect.min.y + 6.0),
-                            Vec2::new(3.0, 16.0),
+                            Vec2::new(2.5, 16.0),
                         ),
                         CornerRadius::same(2),
-                        theme.text,
+                        cream,
                     );
                 }
                 let mute_kind = if self.snap.muted || shown_vol == 0 {
@@ -739,7 +754,12 @@ impl ZenhushUiApp {
                 } else {
                     IconKind::Volume
                 };
-                if let Some(tex) = self.icons.texture(ctx, mute_kind, theme.text, 14) {
+                let mute_icon_col = if fill_w > 18.0 && !self.snap.muted {
+                    cream
+                } else {
+                    theme.text
+                };
+                if let Some(tex) = self.icons.texture(ctx, mute_kind, mute_icon_col, 14) {
                     sp.image(
                         tex.id(),
                         Rect::from_center_size(mute_rect.center(), Vec2::splat(14.0)),
@@ -795,7 +815,7 @@ impl ZenhushUiApp {
                     f.layout_no_wrap(timer_txt.clone(), semibold_font(12.0), theme.text)
                 });
                 let (t_rect, t_resp) = ui.allocate_exact_size(
-                    Vec2::new(t_galley.rect.width() + 16.0, 26.0),
+                    Vec2::new(t_galley.rect.width() + 28.0, 26.0),
                     Sense::click(),
                 );
                 let tp = ui.painter_at(t_rect);
@@ -808,16 +828,35 @@ impl ZenhushUiApp {
                 } else if t_resp.hovered() {
                     tp.rect_filled(t_rect, CornerRadius::same(7), theme.hover);
                 }
+                let t_fg = if timer_on {
+                    theme.accent_text
+                } else {
+                    theme.text
+                };
+                // Crisp vector timer glyph
+                let tc = Pos2::new(t_rect.min.x + 12.5, t_rect.center().y + 0.5);
+                tp.circle_stroke(tc, 4.5, Stroke::new(1.3_f32, t_fg));
+                tp.line_segment(
+                    [tc, Pos2::new(tc.x, tc.y - 2.3)],
+                    Stroke::new(1.3_f32, t_fg),
+                );
+                tp.line_segment(
+                    [tc, Pos2::new(tc.x + 2.0, tc.y + 1.0)],
+                    Stroke::new(1.3_f32, t_fg),
+                );
+                tp.line_segment(
+                    [
+                        Pos2::new(tc.x - 1.8, tc.y - 6.0),
+                        Pos2::new(tc.x + 1.8, tc.y - 6.0),
+                    ],
+                    Stroke::new(1.3_f32, t_fg),
+                );
                 tp.text(
-                    t_rect.center(),
-                    egui::Align2::CENTER_CENTER,
+                    Pos2::new(t_rect.min.x + 21.5, t_rect.center().y),
+                    egui::Align2::LEFT_CENTER,
                     timer_txt,
                     semibold_font(12.0),
-                    if timer_on {
-                        theme.accent_text
-                    } else {
-                        theme.text
-                    },
+                    t_fg,
                 );
                 if t_resp.on_hover_text("Cycle sleep timer (T)").clicked() {
                     let cur = self.snap.timer_minutes;
@@ -830,32 +869,44 @@ impl ZenhushUiApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let pick_txt = if self.snap.picking_file {
                         "Choosing…"
-                    } else if self.snap.active_file.is_some() {
-                        "Open file…"
                     } else {
-                        "+ My audio…"
+                        "Open file…"
                     };
                     let f_galley = ui.fonts(|f| {
                         f.layout_no_wrap(pick_txt.to_string(), semibold_font(12.0), theme.subtext)
                     });
                     let (f_rect, f_resp) = ui.allocate_exact_size(
-                        Vec2::new(f_galley.rect.width() + 14.0, 26.0),
+                        Vec2::new(f_galley.rect.width() + 31.0, 26.0),
                         Sense::click(),
                     );
                     let fp = ui.painter_at(f_rect);
                     if f_resp.hovered() {
                         fp.rect_filled(f_rect, CornerRadius::same(7), theme.hover);
                     }
+                    let f_fg = if f_resp.hovered() {
+                        theme.text
+                    } else {
+                        theme.subtext
+                    };
+                    // Crisp vector folder glyph
+                    let fx = f_rect.min.x + 7.0;
+                    let fy = f_rect.center().y - 4.5;
+                    fp.rect_stroke(
+                        Rect::from_min_size(Pos2::new(fx, fy + 2.0), Vec2::new(10.5, 7.2)),
+                        CornerRadius::same(2),
+                        Stroke::new(1.25_f32, f_fg),
+                        egui::StrokeKind::Middle,
+                    );
+                    fp.line_segment(
+                        [Pos2::new(fx + 0.5, fy + 2.0), Pos2::new(fx + 4.5, fy + 0.5)],
+                        Stroke::new(1.25_f32, f_fg),
+                    );
                     fp.text(
-                        f_rect.center(),
-                        egui::Align2::CENTER_CENTER,
+                        Pos2::new(f_rect.min.x + 22.0, f_rect.center().y),
+                        egui::Align2::LEFT_CENTER,
                         pick_txt,
                         semibold_font(12.0),
-                        if f_resp.hovered() {
-                            theme.text
-                        } else {
-                            theme.subtext
-                        },
+                        f_fg,
                     );
                     if f_resp
                         .on_hover_text("Choose or drop an audio file — remembered on launch (O)")
@@ -1019,7 +1070,7 @@ impl ZenhushUiApp {
                     if self.snap.autostart_enabled {
                         theme.accent
                     } else {
-                        theme.bar
+                        theme.hover
                     },
                 );
                 let kx = if self.snap.autostart_enabled {

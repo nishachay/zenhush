@@ -15,14 +15,14 @@ mod linux {
     use zbus::zvariant::OwnedValue;
 
     const UUID: &str = "zenhush@zenhush.app";
-    const EXT_VERSION: u32 = 8;
+    const EXT_VERSION: u32 = 9;
 
     const METADATA_JSON: &str = r#"{
   "uuid": "zenhush@zenhush.app",
   "name": "Zenhush",
   "description": "Minimal focus audio player directly in your GNOME top bar.",
   "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
-  "version": 8
+  "version": 9
 }
 "#;
 
@@ -62,13 +62,14 @@ mod linux {
   color: #F6D5AC;
 }
 
-/* Single outer popover silhouette (eliminates GNOME grey outer box-in-box) */
+/* Single outer popover silhouette (high specificity beats Yaru/Adwaita .popup-menu-content box) */
 .zenhush-menu-shell {
   -arrow-background-color: #171412;
   -arrow-border-color: rgba(255, 244, 230, 0.11);
   -arrow-border-width: 1px;
   -arrow-border-radius: 16px;
 }
+.zenhush-menu-shell .zenhush-menu-box.popup-menu-content,
 .zenhush-menu-shell .popup-menu-content,
 .zenhush-menu-box {
   background-color: transparent;
@@ -99,6 +100,9 @@ mod linux {
 .zenhush-hero {
   padding: 2px;
   spacing: 12px;
+}
+.zenhush-hero-text {
+  spacing: 3px;
 }
 .zenhush-eyebrow-row {
   spacing: 7px;
@@ -230,28 +234,6 @@ mod linux {
 }
 .zenhush-fader-pill:focus {
   box-shadow: 0 0 0 2px #F5EFE6;
-}
-.zenhush-fader-fill {
-  height: 28px;
-  min-height: 28px;
-  border-radius: 9px 3px 3px 9px;
-  background-color: #C47D39;
-  background-gradient-direction: horizontal;
-  background-gradient-start: #9C612B;
-  background-gradient-end: #CC8440;
-}
-.zenhush-fader-fill.full {
-  border-radius: 9px;
-}
-.zenhush-fader-fill.muted {
-  background-color: rgba(176, 167, 154, 0.28);
-  background-gradient-direction: none;
-}
-.zenhush-fader-cap {
-  width: 3px;
-  height: 16px;
-  border-radius: 99px;
-  background-color: #FFF4E6;
 }
 .zenhush-fader-mute {
   width: 24px;
@@ -435,6 +417,7 @@ mod linux {
 "#;
 
     const EXTENSION_JS: &str = r#"import Atk from 'gi://Atk';
+import Cairo from 'gi://cairo';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -556,6 +539,7 @@ class ZenhushIndicator extends PanelMenu.Button {
         });
         const heroText = new St.BoxLayout({
             vertical: true,
+            style_class: 'zenhush-hero-text',
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -568,7 +552,7 @@ class ZenhushIndicator extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
         });
         this._eyebrowLabel = new St.Label({
-            text: 'READY · ZENHUSH',
+            text: 'READY',
             style_class: 'zenhush-eyebrow',
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -693,23 +677,18 @@ class ZenhushIndicator extends PanelMenu.Button {
             style_class: 'zenhush-fader-pill',
             x_expand: true,
             height: 28,
-            clip_to_allocation: true,
             y_align: Clutter.ActorAlign.CENTER,
             reactive: true,
             can_focus: true,
             accessible_role: Atk.Role.SLIDER,
             accessible_name: 'App mix volume, independent of system volume',
-            layout_manager: new Clutter.FixedLayout(),
+            layout_manager: new Clutter.BinLayout(),
         });
-        this._volFill = new St.Widget({
-            style_class: 'zenhush-fader-fill',
-            height: 28,
+        this._volCanvas = new St.DrawingArea({
+            x_expand: true,
+            y_expand: true,
         });
-        this._volCap = new St.Widget({
-            style_class: 'zenhush-fader-cap',
-            width: 3,
-            height: 16,
-        });
+        this._volCanvas.connect('repaint', area => this._drawVolumeFader(area));
         this._muteIcon = new St.Icon({
             icon_name: 'audio-volume-high-symbolic',
             icon_size: 14,
@@ -720,12 +699,15 @@ class ZenhushIndicator extends PanelMenu.Button {
             width: 24,
             height: 24,
             can_focus: true,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+            style: 'margin-left: 2px;',
             accessible_name: 'Mute Zenhush app mix',
         });
         this._muteBtn.connect('clicked', () => this._callCtrl('ToggleMute', null));
 
-        this._volHit.add_child(this._volFill);
-        this._volHit.add_child(this._volCap);
+        this._volHit.add_child(this._volCanvas);
         this._volHit.add_child(this._muteBtn);
 
         this._volHit.connect('notify::allocation', () => {
@@ -949,16 +931,20 @@ class ZenhushIndicator extends PanelMenu.Button {
             style: 'spacing: 7px;',
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this._switchTrack = new St.BoxLayout({
+        this._switchTrack = new St.Widget({
             style_class: 'zenhush-switch-track',
+            width: 24,
+            height: 14,
+            layout_manager: new Clutter.FixedLayout(),
             y_align: Clutter.ActorAlign.CENTER,
         });
         this._switchKnob = new St.Widget({
             style_class: 'zenhush-switch-knob',
-            x_expand: true,
-            x_align: Clutter.ActorAlign.START,
-            y_align: Clutter.ActorAlign.CENTER,
+            width: 10,
+            height: 10,
         });
+        this._switchKnob.set_position(2, 2);
+        this._switchKnob.set_size(10, 10);
         this._switchTrack.add_child(this._switchKnob);
         switchContent.add_child(this._switchTrack);
         switchContent.add_child(new St.Label({
@@ -1009,31 +995,68 @@ class ZenhushIndicator extends PanelMenu.Button {
         this._callCtrl('SetVolumePct', new GLib.Variant('(y)', [pct]));
     }
 
-    _updateVolumeBar(pct, muted) {
-        const w = Math.round(this._volHit.width) || 242;
-        const h = Math.max(28, Math.round(this._volHit.height) || 28);
+    _drawVolumeFader(area) {
+        const cr = area.get_context();
+        const [w, h] = area.get_surface_size();
+        if (w <= 0 || h <= 0) {
+            cr.$dispose();
+            return;
+        }
+        const r = Math.min(9, h * 0.5);
+        const pct = this._state.volume ?? 70;
+        const muted = Boolean(this._state.muted);
         const clamped = muted ? 0 : Math.max(0, Math.min(100, pct));
         const fillW = Math.round((w * clamped) / 100);
 
-        this._volFill.set_position(0, 0);
-        this._volFill.set_size(fillW, h);
-        let fillCls = 'zenhush-fader-fill';
-        if (muted) fillCls += ' muted';
-        else if (clamped >= 97) fillCls += ' full';
-        this._volFill.style_class = fillCls;
-        this._volFill.visible = fillW > 0;
+        // Rounded capsule clip path guarantees smooth 9px corners at any 0-100% value
+        cr.newSubPath();
+        cr.arc(w - r, r, r, -Math.PI * 0.5, 0);
+        cr.arc(w - r, h - r, r, 0, Math.PI * 0.5);
+        cr.arc(r, h - r, r, Math.PI * 0.5, Math.PI);
+        cr.arc(r, r, r, Math.PI, Math.PI * 1.5);
+        cr.closePath();
+        cr.clipPreserve();
 
-        if (!muted && clamped > 2 && w > 12) {
-            const capX = Math.max(2, Math.min(w - 5, fillW - 5));
-            this._volCap.set_position(capX, Math.round((h - 16) * 0.5));
-            this._volCap.set_size(3, 16);
-            this._volCap.visible = true;
-        } else {
-            this._volCap.visible = false;
+        // Recessed track fill (#231F1B)
+        cr.setSourceRGBA(0.137, 0.122, 0.106, 1.0);
+        cr.fill();
+
+        if (fillW > 0) {
+            if (muted) {
+                cr.setSourceRGBA(0.69, 0.655, 0.604, 0.28);
+            } else {
+                const grad = new Cairo.LinearGradient(0, 0, Math.max(w, 1), 0);
+                grad.addColorStopRGBA(0, 0.612, 0.380, 0.169, 1.0); // #9C612B
+                grad.addColorStopRGBA(1, 0.800, 0.518, 0.251, 1.0); // #CC8440
+                cr.setSource(grad);
+            }
+            cr.rectangle(0, 0, fillW, h);
+            cr.fill();
         }
 
-        this._muteBtn.set_position(2, Math.round((h - 24) * 0.5));
-        this._muteBtn.set_size(24, 24);
+        if (!muted && clamped > 2 && w > 12) {
+            const capX = Math.max(2, Math.min(w - 4.5, fillW - 4.5));
+            const capY = Math.round((h - 16) * 0.5);
+            const capH = 16;
+            const capW = 2.5;
+            const crR = 1.25;
+            cr.newSubPath();
+            cr.arc(capX + capW - crR, capY + crR, crR, -Math.PI * 0.5, 0);
+            cr.arc(capX + capW - crR, capY + capH - crR, crR, 0, Math.PI * 0.5);
+            cr.arc(capX + crR, capY + capH - crR, crR, Math.PI * 0.5, Math.PI);
+            cr.arc(capX + crR, capY + crR, crR, Math.PI, Math.PI * 1.5);
+            cr.closePath();
+            cr.setSourceRGBA(1.0, 0.957, 0.902, 1.0); // #FFF4E6
+            cr.fill();
+        }
+
+        cr.$dispose();
+    }
+
+    _updateVolumeBar(pct, muted) {
+        const clamped = muted ? 0 : Math.max(0, Math.min(100, pct));
+        this._volCanvas.queue_repaint();
+
         this._muteIcon.icon_name = (muted || clamped === 0)
             ? 'audio-volume-muted-symbolic'
             : 'audio-volume-high-symbolic';
@@ -1064,8 +1087,8 @@ class ZenhushIndicator extends PanelMenu.Button {
             ? 'zenhush-eyebrow-dot playing'
             : 'zenhush-eyebrow-dot';
         this._eyebrowLabel.text = st.playing
-            ? 'PLAYING · FOCUS MIX'
-            : (st.has_played ? 'PAUSED · ZENHUSH' : 'READY · ZENHUSH');
+            ? 'PLAYING'
+            : (st.has_played ? 'PAUSED' : 'READY');
 
         this._titleLabel.text = trunc(st.title, 23);
         this._titleLabel.has_tooltip = st.title && st.title.length > 23;
@@ -1109,7 +1132,7 @@ class ZenhushIndicator extends PanelMenu.Button {
         }
 
         // File row (borderless track strip when loaded)
-        this._pickFileLabel.text = st.has_file ? 'Open file…' : '+ My audio…';
+        this._pickFileLabel.text = 'Open file…';
         this._fileRow.visible = Boolean(st.has_file);
         this._clearFileBtn.visible = Boolean(st.has_file);
         if (st.has_file) {
@@ -1137,9 +1160,8 @@ class ZenhushIndicator extends PanelMenu.Button {
         this._autostartBtn.style_class = st.autostart
             ? 'zenhush-switch-btn on'
             : 'zenhush-switch-btn';
-        this._switchKnob.x_align = st.autostart
-            ? Clutter.ActorAlign.END
-            : Clutter.ActorAlign.START;
+        this._switchKnob.set_position(st.autostart ? 12 : 2, 2);
+        this._switchKnob.set_size(10, 10);
         this._autostartBtn.accessible_name = st.autostart
             ? 'Start at login, enabled'
             : 'Start at login, disabled';
