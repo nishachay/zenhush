@@ -9,8 +9,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::Arc;
-use std::thread::Thread;
+
+use crate::ipc::WakeSignal;
 
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -30,7 +30,7 @@ pub struct ShortcutManager {
 }
 
 impl ShortcutManager {
-    pub fn new(toggle_str: &str, play_str: &str, wake: Option<Arc<Thread>>) -> Self {
+    pub fn new(toggle_str: &str, play_str: &str, wake: Option<WakeSignal>) -> Self {
         let manager = GlobalHotKeyManager::new().ok();
         let event_rx = if manager.is_some() {
             let (tx, rx) = channel::<GlobalHotKeyEvent>();
@@ -41,7 +41,7 @@ impl ShortcutManager {
                     while let Ok(ev) = g_rx.recv() {
                         let _ = tx.send(ev);
                         if let Some(ref w) = wake {
-                            w.unpark();
+                            w.notify();
                         }
                     }
                 });

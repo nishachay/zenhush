@@ -6,8 +6,71 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::Arc;
-use std::thread::{self, Thread};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Race-free event-loop wakeup flag immune to third-party libraries (e.g. zbus)
+/// that internally call `std::thread::park()` on the main thread.
+#[derive(Clone, Default)]
+pub struct WakeSignal(Arc<(Mutex<bool>, Condvar)>);
+
+impl WakeSignal {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn notify(&self) {
+        let (lock, cvar) = &*self.0;
+        if let Ok(mut woken) = lock.lock() {
+            *woken = true;
+            cvar.notify_all();
+        }
+    }
+
+    pub fn clear(&self) {
+        let (lock, _) = &*self.0;
+        if let Ok(mut woken) = lock.lock() {
+            *woken = false;
+        }
+    }
+
+    pub fn wait(&self) {
+        let (lock, cvar) = &*self.0;
+        let Ok(mut woken) = lock.lock() else {
+            return;
+        };
+        while !*woken {
+            let Ok(next) = cvar.wait(woken) else {
+                return;
+            };
+            woken = next;
+        }
+        *woken = false;
+    }
+
+    pub fn wait_timeout(&self, timeout: Duration) {
+        let (lock, cvar) = &*self.0;
+        let Ok(mut woken) = lock.lock() else {
+            return;
+        };
+        let deadline = Instant::now() + timeout;
+        while !*woken {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if rem.is_zero() {
+                break;
+            }
+            let Ok((next, res)) = cvar.wait_timeout(woken, rem) else {
+                return;
+            };
+            woken = next;
+            if res.timed_out() {
+                break;
+            }
+        }
+        *woken = false;
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemoteCmd {
@@ -271,7 +334,7 @@ pub struct IpcServer {
 }
 
 impl IpcServer {
-    pub fn start(wake: Option<Arc<Thread>>) -> Option<Self> {
+    pub fn start(wake: Option<WakeSignal>) -> Option<Self> {
         let (tx, rx) = channel::<RemoteCmd>();
 
         #[cfg(unix)]
@@ -299,7 +362,7 @@ impl IpcServer {
                             if let Some(cmd) = RemoteCmd::from_wire(&line) {
                                 let _ = tx.send(cmd);
                                 if let Some(ref t) = wake {
-                                    t.unpark();
+                                    t.notify();
                                 }
                             }
                         }
@@ -331,7 +394,7 @@ impl IpcServer {
                             if let Some(cmd) = RemoteCmd::from_wire(&line) {
                                 let _ = tx.send(cmd);
                                 if let Some(ref t) = wake {
-                                    t.unpark();
+                                    t.notify();
                                 }
                             }
                         }

@@ -42,9 +42,9 @@ const RUMBLE_MAX_DB: f32 = 12.0;
 const RUMBLE_SHELF_HZ: f32 = 160.0;
 const RUMBLE_DRIVE: f32 = 1.7;
 
-/// Slider 0-100 -> output gain. 70 gives 0.441.
+/// Slider 0-100 -> perceptual output gain (smooth resolution at 10-40% behind spoken voice).
 pub fn volume_gain(value: u8) -> f32 {
-    0.9 * (value.min(100) as f32 / 100.0).powi(2)
+    0.9 * (value.min(100) as f32 / 100.0).powf(2.7)
 }
 
 /// Slider 0-100 -> lowpass cutoff in Hz. 65 gives ~420 Hz.
@@ -455,7 +455,7 @@ impl Synth {
 
     pub fn set_file_stream(&mut self, reader: FileStreamReader) {
         self.source = Source::File(reader);
-        self.out_gain = 1.0;
+        self.out_gain = HEADROOM;
         self.depth_state = [0.0; 2];
         self.rumble_state = [0.0; 2];
         self.warm_lp_state = [0.0; 2];
@@ -729,7 +729,8 @@ mod tests {
 
     #[test]
     fn slider_curves_match_reference() {
-        assert!((volume_gain(70) - 0.441).abs() < 0.002);
+        assert!((volume_gain(70) - 0.3435).abs() < 0.005);
+        assert!(volume_gain(20) < 0.015);
         assert!((depth_cutoff_hz(65) - 420.0).abs() < 15.0);
         assert!((rumble_gain_db(58) - 4.0).abs() < 0.15);
         assert_eq!(volume_gain(0), 0.0);

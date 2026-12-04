@@ -204,9 +204,9 @@ impl ZenhushUiApp {
         }
         if !self.snap.playing && !self.snap.has_played {
             return if self.snap.is_file_mode && self.is_locked_default() {
-                "locked default · ready".to_string()
+                "Locked default · ready".to_string()
             } else {
-                "ready to focus".to_string()
+                "Ready to focus".to_string()
             };
         }
         let state = if self.snap.playing {
@@ -216,9 +216,9 @@ impl ZenhushUiApp {
         };
         if self.snap.is_file_mode {
             if self.is_locked_default() {
-                format!("locked default · {}", state)
+                format!("Locked default · {}", state)
             } else {
-                format!("local track · {}", state)
+                format!("Local track · {}", state)
             }
         } else {
             format!("{} · {}", self.snap.active_sound.subtitle(), state)
@@ -650,13 +650,17 @@ impl ZenhushUiApp {
                         let (rect, resp) =
                             ui.allocate_exact_size(Vec2::new(chip_w, 32.0), Sense::click());
                         let bg = if active {
-                            theme.accent
+                            theme.accent.gamma_multiply(0.18)
                         } else if resp.hovered() {
                             theme.hover
                         } else {
                             theme.inset
                         };
-                        let fg = if active { theme.on_accent } else { theme.text };
+                        let fg = if active {
+                            theme.accent_text
+                        } else {
+                            theme.text
+                        };
                         let p = ui.painter_at(rect);
                         p.rect_filled(rect, CornerRadius::same(8), bg);
                         if resp.has_focus() {
@@ -670,14 +674,19 @@ impl ZenhushUiApp {
                             p.rect_stroke(
                                 rect,
                                 CornerRadius::same(8),
-                                Stroke::new(1.5_f32, theme.on_accent.gamma_multiply(0.35)),
+                                Stroke::new(1.0_f32, theme.accent),
                                 egui::StrokeKind::Inside,
                             );
                         }
+                        let chip_label = if active {
+                            format!("• {}", sound.short_label())
+                        } else {
+                            sound.short_label().to_string()
+                        };
                         p.text(
                             rect.center(),
                             egui::Align2::CENTER_CENTER,
-                            sound.short_label(),
+                            chip_label,
                             semibold_font(12.0),
                             fg,
                         );
@@ -743,6 +752,8 @@ impl ZenhushUiApp {
                         }
                     }
                 }
+                let _s_resp =
+                    s_resp.on_hover_text("App mix volume (independent from system volume)");
                 let sp = ui.painter_at(s_rect);
                 let track = Rect::from_min_size(
                     Pos2::new(track_left, s_rect.center().y - 2.5),
@@ -796,14 +807,14 @@ impl ZenhushUiApp {
 
                 let timer_txt = if let Some(rem) = self.snap.timer_remaining_secs {
                     if rem > 0 {
-                        format!("Timer: {}", format_duration(rem))
+                        format!("Timer · {}", format_duration(rem))
                     } else {
-                        "Timer: Off".to_string()
+                        "Timer · Off".to_string()
                     }
                 } else if self.snap.timer_minutes > 0 {
-                    format!("Timer: {}m", self.snap.timer_minutes)
+                    format!("Timer · {}m", self.snap.timer_minutes)
                 } else {
-                    "Timer: Off".to_string()
+                    "Timer · Off".to_string()
                 };
                 let timer_on = self.snap.timer_minutes > 0;
                 let (t_rect, t_resp) =
@@ -813,7 +824,7 @@ impl ZenhushUiApp {
                     t_rect,
                     CornerRadius::same(8),
                     if timer_on {
-                        theme.accent
+                        theme.accent.gamma_multiply(0.18)
                     } else if t_resp.hovered() {
                         theme.hover
                     } else {
@@ -827,6 +838,13 @@ impl ZenhushUiApp {
                         Stroke::new(2.0_f32, theme.text),
                         egui::StrokeKind::Inside,
                     );
+                } else if timer_on {
+                    tp.rect_stroke(
+                        t_rect,
+                        CornerRadius::same(8),
+                        Stroke::new(1.0_f32, theme.accent),
+                        egui::StrokeKind::Inside,
+                    );
                 }
                 tp.text(
                     t_rect.center(),
@@ -834,7 +852,7 @@ impl ZenhushUiApp {
                     timer_txt,
                     semibold_font(12.0),
                     if timer_on {
-                        theme.on_accent
+                        theme.accent_text
                     } else {
                         theme.text
                     },
@@ -873,7 +891,7 @@ impl ZenhushUiApp {
                     if self.snap.picking_file {
                         "Choosing…"
                     } else if self.snap.active_file.is_some() {
-                        "Change File…"
+                        "Open File…"
                     } else {
                         "+ My Audio…"
                     },
@@ -918,15 +936,16 @@ impl ZenhushUiApp {
                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
                     let locked = self.is_locked_default();
                     let lock_fg = if locked {
-                        theme.on_accent
+                        theme.accent_text
                     } else {
                         theme.subtext
                     };
+                    let lock_label_str = if locked { "Locked" } else { "Set default" };
                     let def_galley = ui.fonts(|f| {
-                        f.layout_no_wrap("Default".to_string(), semibold_font(11.0), lock_fg)
+                        f.layout_no_wrap(lock_label_str.to_string(), semibold_font(11.0), lock_fg)
                     });
                     let lock_group_w = 12.0 + 5.0 + def_galley.rect.width();
-                    let lock_w = (lock_group_w + 18.0).max(70.0);
+                    let lock_w = (lock_group_w + 18.0).max(74.0);
                     let remove_w = 24.0;
                     let name_w = (ui.available_width() - lock_w - remove_w - 8.0).max(50.0);
 
@@ -989,7 +1008,7 @@ impl ZenhushUiApp {
                             ui.allocate_exact_size(Vec2::new(lock_w, 24.0), Sense::click());
                         let lp = ui.painter_at(l_rect);
                         let lock_bg = if locked {
-                            theme.accent
+                            theme.accent.gamma_multiply(0.18)
                         } else if l_resp.hovered() {
                             theme.hover
                         } else {
@@ -1003,6 +1022,13 @@ impl ZenhushUiApp {
                                 l_rect,
                                 CornerRadius::same(5),
                                 Stroke::new(2.0_f32, theme.text),
+                                egui::StrokeKind::Inside,
+                            );
+                        } else if locked {
+                            lp.rect_stroke(
+                                l_rect,
+                                CornerRadius::same(5),
+                                Stroke::new(1.0_f32, theme.accent),
                                 egui::StrokeKind::Inside,
                             );
                         }

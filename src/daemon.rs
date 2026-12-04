@@ -22,7 +22,7 @@ use crate::audio::AudioEngine;
 use crate::bridge::{BridgeServer, CoreToUi, UiCmd, UiSnapshot};
 use crate::filemode::{self, FileStreamHandle};
 use crate::gnome_ext;
-use crate::ipc::{IpcServer, RemoteCmd};
+use crate::ipc::{IpcServer, RemoteCmd, WakeSignal};
 use crate::mpris::{MprisCmd, MprisServer, MprisState};
 use crate::settings::{self, DockAnchor, LocalTrack, Settings, ThemeMode, WindowMode};
 use crate::shortcuts::{self, GlobalAction, ShortcutManager};
@@ -59,10 +59,10 @@ pub fn run_daemon(open_ui_on_start: bool) {
         return;
     };
 
-    let main_thread = Arc::new(thread::current());
+    let wake = WakeSignal::new();
     // Bind IPC + UI bridge within ~2ms so `--ui` and rapid double-clicks never race
-    let ipc = IpcServer::start(Some(main_thread.clone()));
-    let bridge = BridgeServer::start(Some(main_thread.clone()));
+    let ipc = IpcServer::start(Some(wake.clone()));
+    let bridge = BridgeServer::start(Some(wake.clone()));
     let mut settings = settings::load();
 
     // Auto-install/upgrade native GNOME Top-Bar Popover extension unless user opted out
@@ -133,19 +133,19 @@ pub fn run_daemon(open_ui_on_start: bool) {
     let tray = if gnome_popover_active {
         None
     } else {
-        Tray::new(Some(main_thread.clone()))
+        Tray::new(Some(wake.clone()))
     };
     let shortcuts = ShortcutManager::new(
         &settings.global_shortcut_toggle,
         &settings.global_shortcut_play,
-        Some(main_thread.clone()),
+        Some(wake.clone()),
     );
     let (mpris_tx, mpris_rx): (_, Receiver<MprisCmd>) = channel();
-    let mpris = MprisServer::start(mpris_tx, Some(main_thread.clone()));
+    let mpris = MprisServer::start(mpris_tx, Some(wake.clone()));
     let (file_pick_tx, file_pick_rx) = channel::<(PathBuf, bool)>();
 
     let mut core = Core {
-        main_thread,
+        wake: wake.clone(),
         audio,
         tray,
         ipc,
@@ -217,6 +217,7 @@ pub fn run_daemon(open_ui_on_start: bool) {
     }
 
     while core.running {
+        core.wake.clear();
         core.reap_ui_child();
         core.process_ipc();
         core.process_tray();
@@ -224,6 +225,10 @@ pub fn run_daemon(open_ui_on_start: bool) {
         core.process_shortcuts();
         core.process_ui_cmds();
         core.process_picked_files();
+
+        if !core.running {
+            break;
+        }
 
         core.audio.maintain();
         core.tick();
@@ -238,10 +243,10 @@ pub fn run_daemon(open_ui_on_start: bool) {
             core.ui_was_connected = true;
             core.push_snapshot_if_needed();
             if core.playing || core.timer_end.is_some() || core.notice_until.is_some() {
-                thread::park_timeout(Duration::from_millis(160));
+                core.wake.wait_timeout(Duration::from_millis(160));
             } else {
                 // Zero busy-polling even while fallback UI is visible and paused
-                thread::park();
+                core.wake.wait();
             }
         } else {
             if core.ui_was_connected {
@@ -258,20 +263,31 @@ pub fn run_daemon(open_ui_on_start: bool) {
                 }
             }
             if core.playing || core.timer_end.is_some() || core.notice_until.is_some() {
-                thread::park_timeout(Duration::from_millis(500));
+                core.wake.wait_timeout(Duration::from_millis(500));
             } else {
-                // True 0% idle CPU when paused
-                thread::park();
+                // True 0% idle CPU when paused; immune to zbus park stealing
+                core.wake.wait();
             }
         }
     }
 
+    core.audio.set_master_fade(0.0);
     core.close_ui();
     core.save_settings();
+
+    // Publish teardown cleanly (withdraw top-bar/tray icons & release sockets/lock immediately)
+    // without blocking on ALSA/PipeWire stream drain or X11 hotkey thread joins.
+    core.ipc.take();
+    core.bridge.take();
+    core.mpris.take();
+    core.tray.take();
+    drop(_daemon_lock);
+    std::mem::forget(core);
+    std::process::exit(0);
 }
 
 struct Core {
-    main_thread: Arc<thread::Thread>,
+    wake: WakeSignal,
     audio: AudioEngine,
     tray: Option<Tray>,
     ipc: Option<IpcServer>,
@@ -360,9 +376,9 @@ impl Core {
     fn display_subtitle(&self) -> String {
         if self.is_file_mode {
             if self.locked_default_file.is_some() && self.locked_default_file == self.active_file {
-                "locked default".to_string()
+                "Locked default".to_string()
             } else {
-                "local audio loop".to_string()
+                "Local track".to_string()
             }
         } else if let Some(layer) = self.layer_sound {
             format!(
@@ -371,7 +387,12 @@ impl Core {
                 layer.short_label().to_lowercase()
             )
         } else {
-            self.current_sound().subtitle().to_string()
+            let sub = self.current_sound().subtitle();
+            let mut chars = sub.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
         }
     }
 
@@ -481,7 +502,7 @@ impl Core {
             return;
         }
         let tx = self.file_pick_tx.clone();
-        let wake = self.main_thread.clone();
+        let wake = self.wake.clone();
         let flag = self.picking_file.clone();
         thread::spawn(move || {
             let picked = rfd::FileDialog::new()
@@ -492,7 +513,7 @@ impl Core {
             if let Some(path) = picked {
                 let _ = tx.send((path, lock_default));
             }
-            wake.unpark();
+            wake.notify();
         });
     }
 

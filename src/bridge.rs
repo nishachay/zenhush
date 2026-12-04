@@ -9,6 +9,7 @@ use std::thread;
 
 use serde::{Deserialize, Serialize};
 
+use crate::ipc::WakeSignal;
 use crate::settings::{DockAnchor, LocalTrack, ThemeMode, WindowMode};
 use crate::synth::{FileTone, Sound};
 
@@ -154,7 +155,7 @@ pub struct BridgeServer {
 }
 
 impl BridgeServer {
-    pub fn start(wake: Option<Arc<std::thread::Thread>>) -> Option<Self> {
+    pub fn start(wake: Option<WakeSignal>) -> Option<Self> {
         let (cmd_tx, cmd_rx) = channel::<UiCmd>();
         let active_writer: Arc<Mutex<Option<Box<dyn Write + Send>>>> = Arc::new(Mutex::new(None));
 
@@ -185,7 +186,7 @@ impl BridgeServer {
                             *g = Some(Box::new(stream));
                         }
                         if let Some(ref w) = wake {
-                            w.unpark();
+                            w.notify();
                         }
                         let tx = cmd_tx.clone();
                         let slot_cleanup = writer_slot.clone();
@@ -198,7 +199,7 @@ impl BridgeServer {
                                     if let Ok(cmd) = serde_json::from_str::<UiCmd>(&line) {
                                         let _ = tx.send(cmd);
                                         if let Some(ref w) = wake_r {
-                                            w.unpark();
+                                            w.notify();
                                         }
                                     }
                                 }
@@ -206,7 +207,7 @@ impl BridgeServer {
                                     *g = None;
                                 }
                                 if let Some(ref w) = wake_r {
-                                    w.unpark();
+                                    w.notify();
                                 }
                             });
                     }
@@ -240,7 +241,7 @@ impl BridgeServer {
                             *g = Some(Box::new(stream));
                         }
                         if let Some(ref w) = wake {
-                            w.unpark();
+                            w.notify();
                         }
                         let tx = cmd_tx.clone();
                         let slot_cleanup = writer_slot.clone();
@@ -253,7 +254,7 @@ impl BridgeServer {
                                     if let Ok(cmd) = serde_json::from_str::<UiCmd>(&line) {
                                         let _ = tx.send(cmd);
                                         if let Some(ref w) = wake_r {
-                                            w.unpark();
+                                            w.notify();
                                         }
                                     }
                                 }
@@ -261,7 +262,7 @@ impl BridgeServer {
                                     *g = None;
                                 }
                                 if let Some(ref w) = wake_r {
-                                    w.unpark();
+                                    w.notify();
                                 }
                             });
                     }

@@ -151,7 +151,7 @@ impl AudioEngine {
 
         if self.is_file {
             if let Some(handle) = &self.file_handle {
-                if let Ok(reader) = handle.open_reader(native_rate) {
+                if let Ok(reader) = handle.open_reader(native_rate, Some(error.clone())) {
                     synth.set_file_stream(reader);
                 }
             }
@@ -326,16 +326,16 @@ impl AudioEngine {
     }
 
     fn ensure_playing_stream(&mut self) {
-        let current_dev = Self::default_device()
-            .ok()
-            .and_then(|d| d.description().ok().map(|x| x.name().to_string()));
-        let dev_changed = current_dev
-            .as_deref()
-            .map(|n| n != self.device_name)
-            .unwrap_or(false);
-        if dev_changed || self.stream.is_none() || self.audio_error().is_some() {
-            self.rebuild_stream();
+        if self.stream.is_some() && self.audio_error().is_none() {
+            if self.stream_paused {
+                if let Some(stream) = &self.stream {
+                    let _ = stream.play();
+                    self.stream_paused = false;
+                }
+            }
+            return;
         }
+        self.rebuild_stream();
         if self.stream_paused {
             if let Some(stream) = &self.stream {
                 let _ = stream.play();
@@ -402,7 +402,10 @@ impl AudioEngine {
     }
 
     pub fn play_file(&mut self, handle: FileStreamHandle, name: String) -> Result<(), String> {
-        let reader = handle.open_reader(self.sample_rate)?;
+        if let Ok(mut slot) = self.error.lock() {
+            *slot = None;
+        }
+        let reader = handle.open_reader(self.sample_rate, Some(self.error.clone()))?;
         self.is_file = true;
         self.file_handle = Some(handle);
         self.file_name = Some(name);

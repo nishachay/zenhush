@@ -297,10 +297,9 @@ fn main() {
         return;
     }
 
-    // Fresh launch: load settings, install GNOME extension if opted-in, start background core,
-    // and open either the native GNOME Top-Bar Popover or the lightweight fallback card.
+    // Fresh launch: install GNOME extension once if missing (daemon handles version upgrades)
     let loaded = settings::load();
-    if shortcuts::is_gnome() && !loaded.gnome_pill_opted_out {
+    if shortcuts::is_gnome() && !loaded.gnome_pill_opted_out && !gnome_ext::is_installed() {
         gnome_ext::ensure_installed_and_enabled();
     }
     if loaded.start_in_background {

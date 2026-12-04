@@ -9,9 +9,10 @@
 //! - Seamless loop with optional 250 ms crossfade at loop boundaries
 
 use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -32,18 +33,41 @@ pub struct TrackProbe {
     pub duration_secs: Option<u64>,
 }
 
+/// Detect true container format from header bytes first, falling back to file extension
+/// so misnamed downloads (e.g. an MP4/AAC audio stream saved as `*.wav`) probe fast and cleanly.
+fn sniff_hint(path: &Path, file: &mut File) -> Hint {
+    let mut hint = Hint::new();
+    let mut head = [0u8; 16];
+    let n = file.read(&mut head).unwrap_or(0);
+    let detected = if n >= 12 && &head[0..4] == b"RIFF" && &head[8..12] == b"WAVE" {
+        Some("wav")
+    } else if n >= 8 && &head[4..8] == b"ftyp" {
+        Some("mp4")
+    } else if n >= 4 && &head[0..4] == b"fLaC" {
+        Some("flac")
+    } else if n >= 4 && &head[0..4] == b"OggS" {
+        Some("ogg")
+    } else if n >= 3 && (&head[0..3] == b"ID3" || (head[0] == 0xff && (head[1] & 0xe0) == 0xe0)) {
+        Some("mp3")
+    } else {
+        None
+    };
+    if let Some(ext) = detected.or_else(|| path.extension().and_then(|e| e.to_str())) {
+        hint.with_extension(ext);
+    }
+    use std::io::Seek;
+    let _ = file.seek(std::io::SeekFrom::Start(0));
+    hint
+}
+
 /// Validate and quickly probe a local audio file without decoding the full audio.
 pub fn probe_file(path: &Path) -> Result<TrackProbe, String> {
     if !path.is_file() {
         return Err("Audio file was not found on disk".to_string());
     }
-    let file = File::open(path).map_err(|e| format!("Could not open file ({})", e))?;
+    let mut file = File::open(path).map_err(|e| format!("Could not open file ({})", e))?;
+    let hint = sniff_hint(path, &mut file);
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
-
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
-    }
 
     let probed = symphonia::default::get_probe()
         .format(
@@ -136,9 +160,16 @@ impl FileStreamHandle {
         self.crossfade.store(enabled, Ordering::Release);
     }
 
-    /// Spawn a streaming decoder for `target_sample_rate`.
-    pub fn open_reader(&self, target_sample_rate: u32) -> Result<FileStreamReader, String> {
-        probe_file(&self.path)?;
+    /// Spawn a streaming decoder immediately (`< 1 ms`) and open the container in the
+    /// background decoder thread so large files never stall UI or IPC responsiveness.
+    pub fn open_reader(
+        &self,
+        target_sample_rate: u32,
+        error_slot: Option<Arc<Mutex<Option<String>>>>,
+    ) -> Result<FileStreamReader, String> {
+        if !self.path.is_file() {
+            return Err("Audio file was not found on disk".to_string());
+        }
 
         let (tx, rx) = rtrb::RingBuffer::<[f32; 2]>::new(RING_FRAMES);
         let rewind_flag = Arc::new(AtomicBool::new(false));
@@ -154,15 +185,25 @@ impl FileStreamHandle {
 
         thread::Builder::new()
             .name("zenhush-decoder".into())
-            .spawn(move || {
-                decoder_loop(
-                    &path,
-                    target_sample_rate.max(8000),
-                    tx,
-                    ctrl_thread,
-                    rw_thread,
-                    xf_shared,
-                );
+            .spawn(move || match open_format_with_err(&path) {
+                Ok(opened) => {
+                    decoder_loop(
+                        &path,
+                        opened,
+                        target_sample_rate.max(8000),
+                        tx,
+                        ctrl_thread,
+                        rw_thread,
+                        xf_shared,
+                    );
+                }
+                Err(e) => {
+                    if let Some(slot) = error_slot {
+                        if let Ok(mut g) = slot.lock() {
+                            *g = Some(e);
+                        }
+                    }
+                }
             })
             .map_err(|e| format!("Failed to spawn decoder thread ({})", e))?;
 
@@ -182,13 +223,13 @@ type OpenedAudio = (
     symphonia::core::codecs::CodecParameters,
 );
 
-fn open_format(path: &Path) -> Option<OpenedAudio> {
-    let file = File::open(path).ok()?;
-    let mss = MediaSourceStream::new(Box::new(file), Default::default());
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
+fn open_format_with_err(path: &Path) -> Result<OpenedAudio, String> {
+    if !path.is_file() {
+        return Err("Audio file was not found on disk".to_string());
     }
+    let mut file = File::open(path).map_err(|e| format!("Could not open file ({})", e))?;
+    let hint = sniff_hint(path, &mut file);
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let probed = symphonia::default::get_probe()
         .format(
             &hint,
@@ -196,15 +237,21 @@ fn open_format(path: &Path) -> Option<OpenedAudio> {
             &FormatOptions::default(),
             &MetadataOptions::default(),
         )
-        .ok()?;
+        .map_err(|e| format!("Unsupported or unreadable file ({})", e))?;
     let format = probed.format;
-    let track = format.default_track()?;
+    let track = format
+        .default_track()
+        .ok_or_else(|| "No audio track found in file".to_string())?;
     let track_id = track.id;
     let params = track.codec_params.clone();
     let decoder = symphonia::default::get_codecs()
         .make(&params, &DecoderOptions::default())
-        .ok()?;
-    Some((format, track_id, decoder, params))
+        .map_err(|e| format!("Unsupported codec ({})", e))?;
+    Ok((format, track_id, decoder, params))
+}
+
+fn open_format(path: &Path) -> Option<OpenedAudio> {
+    open_format_with_err(path).ok()
 }
 
 struct CrossfadeState {
@@ -285,15 +332,14 @@ impl CrossfadeState {
 
 fn decoder_loop(
     path: &Path,
+    opened: OpenedAudio,
     target_rate: u32,
     mut tx: rtrb::Producer<[f32; 2]>,
     control: Arc<StreamControl>,
     rewind_flag: Arc<AtomicBool>,
     xf_shared: Arc<AtomicBool>,
 ) {
-    let Some((mut format, mut track_id, mut decoder, mut params)) = open_format(path) else {
-        return;
-    };
+    let (mut format, mut track_id, mut decoder, mut params) = opened;
 
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
     let mut resample_pos: f64 = 0.0;
@@ -481,7 +527,7 @@ mod tests {
         assert_eq!(probe.duration_secs, Some(1));
 
         let handle = FileStreamHandle::new(tmp.clone(), true);
-        let mut reader = handle.open_reader(48_000).unwrap();
+        let mut reader = handle.open_reader(48_000, None).unwrap();
         std::thread::sleep(Duration::from_millis(80));
 
         // Read 1.5 seconds at 48 kHz -> forces loop wrap

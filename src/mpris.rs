@@ -9,7 +9,8 @@ mod linux {
     use std::collections::HashMap;
     use std::sync::mpsc::Sender;
     use std::sync::{Arc, Mutex};
-    use std::thread::Thread;
+
+    use crate::ipc::WakeSignal;
 
     use serde::Serialize;
     use zbus::blocking::Connection;
@@ -83,14 +84,14 @@ mod linux {
 
     struct RootIface {
         tx: Sender<MprisCmd>,
-        wake: Option<Arc<Thread>>,
+        wake: Option<WakeSignal>,
     }
 
     impl RootIface {
         fn send(&self, cmd: MprisCmd) {
             let _ = self.tx.send(cmd);
             if let Some(ref w) = self.wake {
-                w.unpark();
+                w.notify();
             }
         }
     }
@@ -149,7 +150,7 @@ mod linux {
 
     struct PlayerIface {
         tx: Sender<MprisCmd>,
-        wake: Option<Arc<Thread>>,
+        wake: Option<WakeSignal>,
         state: Arc<Mutex<MprisState>>,
     }
 
@@ -157,7 +158,7 @@ mod linux {
         fn send(&self, cmd: MprisCmd) {
             let _ = self.tx.send(cmd);
             if let Some(ref w) = self.wake {
-                w.unpark();
+                w.notify();
             }
         }
 
@@ -292,7 +293,7 @@ mod linux {
 
     struct ControlIface {
         tx: Sender<MprisCmd>,
-        wake: Option<Arc<Thread>>,
+        wake: Option<WakeSignal>,
         state_json: Arc<Mutex<String>>,
     }
 
@@ -300,7 +301,7 @@ mod linux {
         fn send(&self, cmd: MprisCmd) {
             let _ = self.tx.send(cmd);
             if let Some(ref w) = self.wake {
-                w.unpark();
+                w.notify();
             }
         }
     }
@@ -376,7 +377,7 @@ mod linux {
     }
 
     impl MprisServer {
-        pub fn start(tx: Sender<MprisCmd>, wake: Option<Arc<Thread>>) -> Option<Self> {
+        pub fn start(tx: Sender<MprisCmd>, wake: Option<WakeSignal>) -> Option<Self> {
             let initial = MprisState::default();
             let initial_json = serde_json::to_string(&initial).unwrap_or_else(|_| "{}".to_string());
             let state = Arc::new(Mutex::new(initial.clone()));
@@ -540,7 +541,8 @@ mod linux {
 #[cfg(not(target_os = "linux"))]
 mod fallback {
     use std::sync::mpsc::Sender;
-    use std::sync::Arc;
+
+    use crate::ipc::WakeSignal;
 
     #[derive(Clone, Debug, PartialEq)]
     pub enum MprisCmd {
@@ -586,10 +588,7 @@ mod fallback {
 
     pub struct MprisServer;
     impl MprisServer {
-        pub fn start(
-            _tx: Sender<MprisCmd>,
-            _wake: Option<Arc<std::thread::Thread>>,
-        ) -> Option<Self> {
+        pub fn start(_tx: Sender<MprisCmd>, _wake: Option<WakeSignal>) -> Option<Self> {
             None
         }
         pub fn emit_toggle_popover(&self) {}

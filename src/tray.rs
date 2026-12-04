@@ -10,6 +10,7 @@ use std::sync::mpsc::Sender;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 
+use crate::ipc::WakeSignal;
 use crate::synth::Sound;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,7 +133,7 @@ mod platform {
 
     struct ZenhushTray {
         tx: Sender<TrayEvent>,
-        wake: Option<Arc<std::thread::Thread>>,
+        wake: Option<WakeSignal>,
         idle_icon: Vec<Icon>,
         active_icon: Vec<Icon>,
         state: TrayState,
@@ -142,7 +143,7 @@ mod platform {
         fn emit(&self, ev: TrayEvent) {
             let _ = self.tx.send(ev);
             if let Some(ref w) = self.wake {
-                w.unpark();
+                w.notify();
             }
         }
     }
@@ -404,7 +405,7 @@ mod platform {
     }
 
     impl Tray {
-        pub fn new(wake: Option<Arc<std::thread::Thread>>) -> Option<Self> {
+        pub fn new(wake: Option<WakeSignal>) -> Option<Self> {
             let (tx, rx) = channel::<TrayEvent>();
             let state = TrayState::default();
             let tray = ZenhushTray {
@@ -458,7 +459,7 @@ mod platform {
     }
 
     impl Tray {
-        pub fn new(wake: Option<Arc<std::thread::Thread>>) -> Option<Self> {
+        pub fn new(wake: Option<WakeSignal>) -> Option<Self> {
             let (tx, rx) = channel::<TrayEvent>();
             let idle_icon = to_tray_icon(false);
             let active_icon = to_tray_icon(true);
@@ -500,7 +501,7 @@ mod platform {
                     {
                         let _ = tx_click.send(TrayEvent::ToggleWindow);
                         if let Some(ref w) = wake_click {
-                            w.unpark();
+                            w.notify();
                         }
                     }
                 }
@@ -521,7 +522,7 @@ mod platform {
                     if let Some(ev) = mapped {
                         let _ = tx_menu.send(ev);
                         if let Some(ref w) = wake {
-                            w.unpark();
+                            w.notify();
                         }
                     }
                 }
