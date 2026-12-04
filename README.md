@@ -23,7 +23,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 sudo apt install ./zenhush_*_amd64.deb
 ```
 
-On GNOME Wayland, log out and back in once after installing so GNOME Shell loads the updated top-bar extension (`v10`).
+On GNOME Wayland, log out and back in once after installing so GNOME Shell loads the updated top-bar extension (`v11`).
 
 ### Standalone Linux Binary
 

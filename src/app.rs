@@ -115,7 +115,7 @@ impl ZenhushUiApp {
             start_in_background: settings.start_in_background,
             autostart_enabled: shortcuts::is_autostart_enabled(),
             gnome_pill_installed: false,
-            gnome_popover_active: crate::gnome_ext::is_active(),
+            gnome_popover_active: shortcuts::is_gnome() && crate::gnome_ext::is_active(),
             picking_file: false,
             global_shortcut_toggle: settings.global_shortcut_toggle,
             global_shortcut_play: settings.global_shortcut_play,
@@ -391,6 +391,7 @@ impl ZenhushUiApp {
     fn render_card(&mut self, parent_ui: &mut egui::Ui, theme: Theme) {
         let ctx = parent_ui.ctx().clone();
         let card_radius = if use_curved_transparent() { 16.0 } else { 0.0 };
+        let anim_dur = if self.snap.reduce_motion { 0.0 } else { 0.14 };
         let frame = egui::Frame::default()
             .fill(theme.card)
             .corner_radius(card_radius)
@@ -405,11 +406,24 @@ impl ZenhushUiApp {
         egui::CentralPanel::default()
             .frame(frame)
             .show(parent_ui, |ui| {
+                // Subtle physical top-edge highlight + warm ambient studio depth (Dark theme)
+                let card_rect = ui.max_rect().expand2(Vec2::new(18.0, 16.0));
+                if matches!(self.theme(&ctx).card.r(), 23) {
+                    let bgp = ui.painter();
+                    bgp.line_segment(
+                        [
+                            Pos2::new(card_rect.min.x + 16.0, card_rect.min.y + 1.0),
+                            Pos2::new(card_rect.max.x - 16.0, card_rect.min.y + 1.0),
+                        ],
+                        Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(20, 19, 18, 20)),
+                    );
+                }
+
                 let start_y = ui.cursor().top();
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 let avail_w = ui.available_width();
 
-                // 1. Clean Hero Header (title + subtitle + copper circle CTA; left side doubles as drag handle)
+                // 1. Clean Hero Header (title + subtitle + tactile beveled copper CTA; left side doubles as drag handle)
                 ui.horizontal(|ui| {
                     ui.set_height(46.0);
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -455,33 +469,78 @@ impl ZenhushUiApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let (play_rect, play_resp) =
                             ui.allocate_exact_size(Vec2::splat(44.0), Sense::click());
-                        let pp = ui.painter_at(play_rect);
-                        let fill = if play_resp.is_pointer_button_down_on() {
-                            theme.pressed
-                        } else if play_resp.hovered() {
-                            theme.accent.gamma_multiply(0.92)
-                        } else {
-                            theme.accent
-                        };
-                        pp.circle_filled(play_rect.center(), 22.0, fill);
+                        let press_t = ctx.animate_bool_with_time(
+                            play_resp.id.with("press"),
+                            play_resp.is_pointer_button_down_on(),
+                            anim_dur,
+                        );
+                        let play_glow_t = ctx.animate_bool_with_time(
+                            play_resp.id.with("glow"),
+                            self.snap.playing,
+                            if self.snap.reduce_motion { 0.0 } else { 0.22 },
+                        );
+                        let hover_t = ctx.animate_bool_with_time(
+                            play_resp.id.with("hover"),
+                            play_resp.hovered(),
+                            anim_dur,
+                        );
+
+                        let scale = 1.0 - 0.04 * press_t; // 0.96 exact press scale
+                        let r = 22.0 * scale;
+                        let c = play_rect.center();
+                        let pp = ui.painter();
+
+                        // Subtle outer warm halo behind CTA
+                        let halo_a = (18.0 + 18.0 * play_glow_t + 10.0 * hover_t).round() as u8;
+                        let halo_r = (halo_a as f32 * 0.85).round() as u8;
+                        let halo_g = (halo_a as f32 * 0.55).round() as u8;
+                        let halo_b = (halo_a as f32 * 0.25).round() as u8;
+                        pp.circle_filled(
+                            c,
+                            r + 4.0,
+                            Color32::from_rgba_premultiplied(halo_r, halo_g, halo_b, halo_a),
+                        );
+                        // Contact shadow ring
+                        pp.circle_filled(
+                            c + Vec2::new(0.0, 1.0),
+                            r + 0.5,
+                            Color32::from_rgba_premultiplied(0, 0, 0, 95),
+                        );
+
+                        // Top-lit copper bevel gradient (base darker copper -> lit upper disc)
+                        let top_col = lerp_color(
+                            Color32::from_rgb(228, 159, 90),
+                            Color32::from_rgb(238, 170, 102),
+                            hover_t,
+                        );
+                        let base_col =
+                            lerp_color(Color32::from_rgb(190, 118, 52), theme.pressed, press_t);
+                        pp.circle_filled(c, r, base_col);
+                        pp.circle_filled(
+                            c - Vec2::new(0.0, 0.7),
+                            r - 0.8,
+                            lerp_color(base_col, top_col, 0.58),
+                        );
+                        pp.circle_stroke(
+                            c,
+                            r - 0.5,
+                            Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(64, 60, 55, 64)),
+                        );
+
                         if play_resp.has_focus() {
-                            pp.circle_stroke(
-                                play_rect.center(),
-                                21.0,
-                                Stroke::new(2.0_f32, theme.text),
-                            );
+                            pp.circle_stroke(c, r - 1.0, Stroke::new(2.0_f32, theme.text));
                         }
                         let glyph = if self.snap.playing {
                             IconKind::Pause
                         } else {
                             IconKind::Play
                         };
-                        let nudge = if self.snap.playing { 0.0 } else { 1.5 };
+                        let nudge = if self.snap.playing { 0.0 } else { 1.5 * scale };
                         icons::paint_icon(
-                            &pp,
+                            pp,
                             glyph,
-                            play_rect.center() + Vec2::new(nudge, 0.0),
-                            16.0,
+                            c + Vec2::new(nudge, 0.0),
+                            16.0 * scale,
                             theme.on_accent,
                         );
                         if play_resp
@@ -509,6 +568,11 @@ impl ZenhushUiApp {
 
                     let mute_rect =
                         Rect::from_min_size(pill_rect.min + Vec2::new(2.0, 2.0), Vec2::splat(24.0));
+                    let mute_hovered = pill_resp.hovered()
+                        && ctx
+                            .pointer_hover_pos()
+                            .is_some_and(|p| mute_rect.contains(p));
+
                     if pill_resp.clicked() {
                         if let Some(pos) = pill_resp.interact_pointer_pos() {
                             if mute_rect.contains(pos) {
@@ -532,47 +596,81 @@ impl ZenhushUiApp {
                             self.snap.muted = false;
                             self.send(UiCmd::SetVolume(next));
                         }
+                    } else if pill_resp.hovered() {
+                        let scroll_dy = ctx.input(|i| i.smooth_scroll_delta.y);
+                        if scroll_dy.abs() >= 4.0 {
+                            let step = if scroll_dy > 0.0 { 2i16 } else { -2i16 };
+                            let next = (self.snap.volume as i16 + step).clamp(0, 100) as u8;
+                            if next != self.snap.volume || self.snap.muted {
+                                self.snap.volume = next;
+                                self.snap.muted = false;
+                                self.send(UiCmd::SetVolume(next));
+                            }
+                        }
                     }
-                    let _ =
-                        pill_resp.on_hover_text("App mix volume (independent from system volume)");
+                    let pill_dragged = pill_resp.dragged();
+                    let pill_focused = pill_resp.has_focus();
+                    let _ = pill_resp.on_hover_text(if mute_hovered {
+                        "Mute / Unmute Zenhush mix (M)"
+                    } else {
+                        "App mix volume (independent from system volume)"
+                    });
 
                     let sp = ui.painter_at(pill_rect);
-                    sp.rect_filled(pill_rect, CornerRadius::same(9), theme.inset);
+                    // Carved fader trough + top shadow + subtle bottom highlight
+                    let trough_col = lerp_color(theme.inset, Color32::BLACK, 0.10);
+                    sp.rect_filled(pill_rect, CornerRadius::same(9), trough_col);
+                    sp.line_segment(
+                        [
+                            Pos2::new(pill_rect.min.x + 8.0, pill_rect.min.y + 0.5),
+                            Pos2::new(pill_rect.max.x - 8.0, pill_rect.min.y + 0.5),
+                        ],
+                        Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(0, 0, 0, 72)),
+                    );
+
                     let shown_vol = if self.snap.muted { 0 } else { self.snap.volume };
                     let fill_w = (pill_rect.width() * (shown_vol as f32 / 100.0)).round();
                     if fill_w > 1.0 {
-                        let fill_col = if self.snap.muted {
-                            theme.subtext.gamma_multiply(0.35)
-                        } else {
-                            theme.accent
-                        };
                         let right_r = if shown_vol >= 97 { 9 } else { 3 };
                         let fill_rect = Rect::from_min_size(
                             pill_rect.min,
                             Vec2::new(fill_w, pill_rect.height()),
                         );
-                        sp.rect_filled(
-                            fill_rect,
-                            CornerRadius {
-                                nw: 9,
-                                sw: 9,
-                                ne: right_r,
-                                se: right_r,
-                            },
-                            fill_col,
-                        );
+                        if self.snap.muted {
+                            sp.rect_filled(
+                                fill_rect,
+                                CornerRadius {
+                                    nw: 9,
+                                    sw: 9,
+                                    ne: right_r,
+                                    se: right_r,
+                                },
+                                theme.subtext.gamma_multiply(0.35),
+                            );
+                        } else {
+                            // Rich copper left-to-right gradient (#9C612B WCAG-AA under mute icon -> #DA914B)
+                            paint_copper_fader_fill(&sp, fill_rect, pill_rect.width(), right_r);
+                        }
                     }
                     let cream = Color32::from_rgb(255, 244, 230);
                     if !self.snap.muted && shown_vol > 2 {
-                        let cap_x = (pill_rect.min.x + fill_w - 4.0)
-                            .clamp(pill_rect.min.x + 2.0, pill_rect.max.x - 5.0);
+                        let cap_w = if pill_dragged { 3.0 } else { 2.5 };
+                        let cap_x = (pill_rect.min.x + fill_w - cap_w - 1.5)
+                            .clamp(pill_rect.min.x + 2.0, pill_rect.max.x - cap_w - 2.0);
                         sp.rect_filled(
                             Rect::from_min_size(
                                 Pos2::new(cap_x, pill_rect.min.y + 6.0),
-                                Vec2::new(2.5, 16.0),
+                                Vec2::new(cap_w, 16.0),
                             ),
                             CornerRadius::same(2),
                             cream,
+                        );
+                    }
+                    if mute_hovered {
+                        sp.rect_filled(
+                            mute_rect,
+                            CornerRadius::same(6),
+                            Color32::from_rgba_premultiplied(36, 34, 32, 36),
                         );
                     }
                     let mute_kind = if self.snap.muted || shown_vol == 0 {
@@ -586,6 +684,15 @@ impl ZenhushUiApp {
                         theme.text
                     };
                     icons::paint_icon(&sp, mute_kind, mute_rect.center(), 14.0, mute_icon_col);
+
+                    if pill_focused {
+                        sp.rect_stroke(
+                            pill_rect,
+                            CornerRadius::same(9),
+                            Stroke::new(2.0_f32, theme.text),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
 
                     let vol_txt = if self.snap.muted {
                         "Mute".to_string()
@@ -609,17 +716,13 @@ impl ZenhushUiApp {
 
                 ui.add_space(14.0);
 
-                // 3. Unified Source Console (#211D19 container: top local slot OR bottom open slot + 2x4 bank)
+                // 3. Unified Source Console (concentric 13px = 8px pad + 5px padding, carved depth)
                 let has_file = self.snap.active_file.is_some();
                 let slot_h = if has_file { 34.0 } else { 30.0 };
                 let console_h = 10.0 + slot_h + 11.0 + 67.0;
                 let (console_rect, _) =
                     ui.allocate_exact_size(Vec2::new(avail_w, console_h), Sense::hover());
-                ui.painter_at(console_rect).rect_filled(
-                    console_rect,
-                    CornerRadius::same(12),
-                    theme.inset,
-                );
+                paint_recessed_well(&ui.painter_at(console_rect), console_rect, 13, theme.inset);
 
                 let inner_rect = console_rect.shrink(5.0);
                 let mut console_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner_rect));
@@ -632,11 +735,7 @@ impl ZenhushUiApp {
                         let (slot_rect, _) =
                             ui.allocate_exact_size(Vec2::new(cw, 34.0), Sense::hover());
                         if self.snap.is_file_mode {
-                            ui.painter_at(slot_rect).rect_filled(
-                                slot_rect,
-                                CornerRadius::same(8),
-                                theme.bar,
-                            );
+                            paint_lifted_surface(&ui.painter_at(slot_rect), slot_rect, 8, theme);
                         }
                         let mut slot_ui = ui.new_child(
                             egui::UiBuilder::new().max_rect(slot_rect.shrink2(Vec2::new(8.0, 4.0))),
@@ -695,6 +794,14 @@ impl ZenhushUiApp {
                                 semibold_font(12.0),
                                 name_col,
                             );
+                            if n_resp.has_focus() {
+                                np.rect_stroke(
+                                    n_rect,
+                                    CornerRadius::same(6),
+                                    Stroke::new(2.0_f32, theme.text),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
                             if n_resp
                                 .on_hover_text(format!("Play {}", full_track))
                                 .clicked()
@@ -743,6 +850,14 @@ impl ZenhushUiApp {
                                     if l_resp.hovered() {
                                         lp.rect_filled(l_rect, CornerRadius::same(6), theme.hover);
                                     }
+                                    if l_resp.has_focus() {
+                                        lp.rect_stroke(
+                                            l_rect,
+                                            CornerRadius::same(6),
+                                            Stroke::new(2.0_f32, theme.text),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    }
                                     let lock_icon = if locked {
                                         IconKind::Lock
                                     } else {
@@ -766,9 +881,9 @@ impl ZenhushUiApp {
                                     );
                                     if l_resp
                                         .on_hover_text(if locked {
-                                            "Locked as startup default — click to unlock (L)"
+                                            "Locked at launch — click to unlock (L)"
                                         } else {
-                                            "Lock as startup default (L)"
+                                            "Lock as launch default (L)"
                                         })
                                         .clicked()
                                     {
@@ -795,15 +910,21 @@ impl ZenhushUiApp {
                                     !self.snap.is_file_mode && self.snap.active_sound == sound;
                                 let (rect, resp) =
                                     ui.allocate_exact_size(Vec2::new(pad_w, 32.0), Sense::click());
+                                let press_t = ui.ctx().animate_bool_with_time(
+                                    resp.id.with("press"),
+                                    resp.is_pointer_button_down_on(),
+                                    anim_dur,
+                                );
+                                let draw_rect = scale_rect_center(rect, 1.0 - 0.04 * press_t);
                                 let p = ui.painter_at(rect);
                                 if active {
-                                    p.rect_filled(rect, CornerRadius::same(8), theme.bar);
+                                    paint_lifted_surface(&p, draw_rect, 8, theme);
                                 } else if resp.hovered() {
-                                    p.rect_filled(rect, CornerRadius::same(8), theme.hover);
+                                    p.rect_filled(draw_rect, CornerRadius::same(8), theme.hover);
                                 }
                                 if resp.has_focus() {
                                     p.rect_stroke(
-                                        rect,
+                                        draw_rect,
                                         CornerRadius::same(8),
                                         Stroke::new(2.0_f32, theme.text),
                                         egui::StrokeKind::Inside,
@@ -817,7 +938,7 @@ impl ZenhushUiApp {
                                     theme.subtext
                                 };
                                 p.text(
-                                    rect.center(),
+                                    draw_rect.center(),
                                     egui::Align2::CENTER_CENTER,
                                     sound.short_label(),
                                     semibold_font(12.0),
@@ -826,7 +947,7 @@ impl ZenhushUiApp {
                                 if active {
                                     p.rect_filled(
                                         Rect::from_center_size(
-                                            Pos2::new(rect.center().x, rect.max.y - 5.0),
+                                            Pos2::new(draw_rect.center().x, draw_rect.max.y - 5.0),
                                             Vec2::new(12.0, 2.0),
                                         ),
                                         CornerRadius::same(1),
@@ -854,6 +975,14 @@ impl ZenhushUiApp {
                         let op = ui.painter_at(open_rect);
                         if open_resp.hovered() {
                             op.rect_filled(open_rect, CornerRadius::same(8), theme.hover);
+                        }
+                        if open_resp.has_focus() {
+                            op.rect_stroke(
+                                open_rect,
+                                CornerRadius::same(8),
+                                Stroke::new(2.0_f32, theme.text),
+                                egui::StrokeKind::Inside,
+                            );
                         }
                         let fg = if open_resp.hovered() {
                             theme.text
@@ -883,9 +1012,7 @@ impl ZenhushUiApp {
                             fg,
                         );
                         if open_resp
-                            .on_hover_text(
-                                "Choose or drop an audio file — remembered on launch (O)",
-                            )
+                            .on_hover_text("Open or drop audio file (O)")
                             .clicked()
                         {
                             self.pick_local_file_async(false);
@@ -933,6 +1060,14 @@ impl ZenhushUiApp {
                     if t_resp.hovered() {
                         tp.rect_filled(t_rect, CornerRadius::same(7), theme.hover);
                     }
+                    if t_resp.has_focus() {
+                        tp.rect_stroke(
+                            t_rect,
+                            CornerRadius::same(7),
+                            Stroke::new(2.0_f32, theme.text),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
                     icons::paint_icon(
                         &tp,
                         IconKind::Clock,
@@ -961,11 +1096,7 @@ impl ZenhushUiApp {
                         let seg_w = 148.0;
                         let (seg_rect, _) =
                             ui.allocate_exact_size(Vec2::new(seg_w, 28.0), Sense::hover());
-                        ui.painter_at(seg_rect).rect_filled(
-                            seg_rect,
-                            CornerRadius::same(9),
-                            theme.inset,
-                        );
+                        paint_recessed_well(&ui.painter_at(seg_rect), seg_rect, 9, theme.inset);
                         let inner_seg = seg_rect.shrink(3.0);
                         let opt_gap = 2.0;
                         let opt_w = (inner_seg.width() - opt_gap * 3.0) / 4.0;
@@ -982,11 +1113,25 @@ impl ZenhushUiApp {
                                     Vec2::new(opt_w, inner_seg.height()),
                                     Sense::click(),
                                 );
+                                let press_t = ui.ctx().animate_bool_with_time(
+                                    o_resp.id.with("press"),
+                                    o_resp.is_pointer_button_down_on(),
+                                    anim_dur,
+                                );
+                                let draw_rect = scale_rect_center(o_rect, 1.0 - 0.04 * press_t);
                                 let op = ui.painter_at(o_rect);
                                 if active {
-                                    op.rect_filled(o_rect, CornerRadius::same(6), theme.bar);
+                                    paint_lifted_surface(&op, draw_rect, 6, theme);
                                 } else if o_resp.hovered() {
-                                    op.rect_filled(o_rect, CornerRadius::same(6), theme.hover);
+                                    op.rect_filled(draw_rect, CornerRadius::same(6), theme.hover);
+                                }
+                                if o_resp.has_focus() {
+                                    op.rect_stroke(
+                                        draw_rect,
+                                        CornerRadius::same(6),
+                                        Stroke::new(2.0_f32, theme.text),
+                                        egui::StrokeKind::Inside,
+                                    );
                                 }
                                 let fg = if active {
                                     theme.accent_text
@@ -996,7 +1141,7 @@ impl ZenhushUiApp {
                                     theme.subtext
                                 };
                                 op.text(
-                                    o_rect.center(),
+                                    draw_rect.center(),
                                     egui::Align2::CENTER_CENTER,
                                     label,
                                     semibold_font(11.0),
@@ -1011,7 +1156,7 @@ impl ZenhushUiApp {
                     });
                 });
 
-                // 5. Quiet Switch Footer
+                // 5. Quiet Switch Footer (animated knob slide + focus rings)
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.set_height(22.0);
@@ -1022,27 +1167,34 @@ impl ZenhushUiApp {
                         Pos2::new(sw_rect.min.x, sw_rect.center().y - 7.0),
                         Vec2::new(24.0, 14.0),
                     );
-                    sp.rect_filled(
-                        track,
-                        CornerRadius::same(7),
-                        if self.snap.autostart_enabled {
-                            theme.accent
-                        } else {
-                            theme.hover
-                        },
+                    let sw_t = ctx.animate_bool_with_time(
+                        sw_resp.id.with("sw"),
+                        self.snap.autostart_enabled,
+                        anim_dur,
                     );
-                    let kx = if self.snap.autostart_enabled {
-                        track.max.x - 7.0
-                    } else {
-                        track.min.x + 7.0
-                    };
+                    let track_col = lerp_color(theme.hover, theme.accent, sw_t);
+                    sp.rect_filled(track, CornerRadius::same(7), track_col);
+                    if sw_resp.has_focus() {
+                        sp.rect_stroke(
+                            track.expand(2.0),
+                            CornerRadius::same(9),
+                            Stroke::new(2.0_f32, theme.text),
+                            egui::StrokeKind::Outside,
+                        );
+                    }
+                    let kx = (track.min.x + 7.0) + (track.width() - 14.0) * sw_t;
+                    sp.circle_filled(
+                        Pos2::new(kx, track.center().y + 0.6),
+                        5.0,
+                        Color32::from_rgba_premultiplied(0, 0, 0, 55),
+                    );
                     sp.circle_filled(Pos2::new(kx, track.center().y), 5.0, theme.text);
                     sp.text(
                         Pos2::new(track.max.x + 7.0, sw_rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         "Start at login",
                         semibold_font(11.5),
-                        if self.snap.autostart_enabled {
+                        if self.snap.autostart_enabled || sw_resp.hovered() {
                             theme.text
                         } else {
                             theme.subtext
@@ -1064,6 +1216,14 @@ impl ZenhushUiApp {
                         let qp = ui.painter_at(q_rect);
                         if q_resp.hovered() {
                             qp.rect_filled(q_rect, CornerRadius::same(6), theme.hover);
+                        }
+                        if q_resp.has_focus() {
+                            qp.rect_stroke(
+                                q_rect,
+                                CornerRadius::same(6),
+                                Stroke::new(2.0_f32, theme.text),
+                                egui::StrokeKind::Inside,
+                            );
                         }
                         qp.text(
                             q_rect.center(),
@@ -1178,6 +1338,157 @@ fn icon_button(ui: &mut egui::Ui, theme: Theme, spec: IconBtn<'_>) -> bool {
     };
     icons::paint_icon(&p, spec.kind, rect.center(), spec.icon_px, fg);
     resp.on_hover_text(spec.tooltip).clicked()
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    Color32::from_rgba_unmultiplied(
+        (a.r() as f32 + (b.r() as f32 - a.r() as f32) * t).round() as u8,
+        (a.g() as f32 + (b.g() as f32 - a.g() as f32) * t).round() as u8,
+        (a.b() as f32 + (b.b() as f32 - a.b() as f32) * t).round() as u8,
+        (a.a() as f32 + (b.a() as f32 - a.a() as f32) * t).round() as u8,
+    )
+}
+
+fn scale_rect_center(r: Rect, scale: f32) -> Rect {
+    Rect::from_center_size(r.center(), r.size() * scale)
+}
+
+fn paint_recessed_well(p: &egui::Painter, rect: Rect, radius: u8, base: Color32) {
+    let dark_base = lerp_color(base, Color32::BLACK, 0.14);
+    p.rect_filled(rect, CornerRadius::same(radius), dark_base);
+    let inset_x = (radius as f32 * 0.7).clamp(4.0, 10.0);
+    p.line_segment(
+        [
+            Pos2::new(rect.min.x + inset_x, rect.min.y + 0.5),
+            Pos2::new(rect.max.x - inset_x, rect.min.y + 0.5),
+        ],
+        Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(0, 0, 0, 88)),
+    );
+    p.line_segment(
+        [
+            Pos2::new(rect.min.x + inset_x, rect.max.y - 0.5),
+            Pos2::new(rect.max.x - inset_x, rect.max.y - 0.5),
+        ],
+        Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(12, 11, 10, 10)),
+    );
+}
+
+fn paint_lifted_surface(p: &egui::Painter, rect: Rect, radius: u8, theme: Theme) {
+    // Subtle dark base shadow + warm lifted tray + 1px warm copper bevel highlight
+    p.rect_filled(
+        rect.translate(Vec2::new(0.0, 1.0)),
+        CornerRadius::same(radius),
+        Color32::from_rgba_premultiplied(0, 0, 0, 62),
+    );
+    let top_tint = lerp_color(theme.bar, Color32::from_rgb(229, 169, 110), 0.08);
+    p.rect_filled(rect, CornerRadius::same(radius), top_tint);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(radius),
+        Stroke::new(1.0_f32, theme.accent.gamma_multiply(0.24)),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn rounded_rect_span_y(rect: Rect, x: f32, r_l: f32, r_r: f32) -> (f32, f32) {
+    let mid_y = rect.center().y;
+    let half_h = rect.height() * 0.5;
+    let mut dy = half_h;
+    if r_l > 0.0 && x < rect.min.x + r_l {
+        let dx = (rect.min.x + r_l - x).clamp(0.0, r_l);
+        let arc_h = (r_l * r_l - dx * dx).max(0.0).sqrt();
+        dy = dy.min(half_h - r_l + arc_h);
+    }
+    if r_r > 0.0 && x > rect.max.x - r_r {
+        let dx = (x - (rect.max.x - r_r)).clamp(0.0, r_r);
+        let arc_h = (r_r * r_r - dx * dx).max(0.0).sqrt();
+        dy = dy.min(half_h - r_r + arc_h);
+    }
+    (mid_y - dy, mid_y + dy)
+}
+
+fn paint_copper_fader_fill(p: &egui::Painter, rect: Rect, total_w: f32, right_r: u8) {
+    // Smooth GPU-interpolated horizontal mesh from #9C612B (WCAG AA under mute glyph) to #DA914B.
+    if rect.width() < 1.0 || rect.height() < 2.0 {
+        return;
+    }
+    let left_c = Color32::from_rgb(156, 97, 43);
+    let right_c = Color32::from_rgb(218, 145, 75);
+    let max_r = (rect.height() * 0.5).min(rect.width() * 0.5);
+    let r_l = 9.0_f32.min(max_r);
+    let r_r = (right_r as f32).min(max_r);
+
+    // Sample extra columns across curved end caps + interior stops for seamless AA silhouette
+    let mut xs: Vec<f32> = Vec::with_capacity(32);
+    let cap_steps = 8usize;
+    for i in 0..=cap_steps {
+        xs.push(rect.min.x + r_l * (i as f32 / cap_steps as f32));
+    }
+    let body_start = rect.min.x + r_l;
+    let body_end = (rect.max.x - r_r).max(body_start);
+    if body_end > body_start + 0.5 {
+        for i in 1..=8 {
+            xs.push(body_start + (body_end - body_start) * (i as f32 / 9.0));
+        }
+    }
+    for i in 0..=cap_steps {
+        xs.push(body_end + r_r * (i as f32 / cap_steps as f32));
+    }
+    xs.dedup_by(|a, b| (*a - *b).abs() < 0.05);
+
+    let mut mesh = egui::Mesh::default();
+    for (idx, &x) in xs.iter().enumerate() {
+        let t = ((x - rect.min.x) / total_w.max(1.0)).clamp(0.0, 1.0);
+        let c = lerp_color(left_c, right_c, t);
+        let c_outer = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 0);
+        let (yt, yb) = rounded_rect_span_y(rect, x, r_l, r_r);
+        let aa = 0.6_f32;
+        let base = mesh.vertices.len() as u32;
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: Pos2::new(x, yt - aa),
+            uv: egui::epaint::WHITE_UV,
+            color: c_outer,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: Pos2::new(x, yt + 0.15),
+            uv: egui::epaint::WHITE_UV,
+            color: c,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: Pos2::new(x, yb - 0.15),
+            uv: egui::epaint::WHITE_UV,
+            color: c,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: Pos2::new(x, yb + aa),
+            uv: egui::epaint::WHITE_UV,
+            color: c_outer,
+        });
+        if idx > 0 {
+            let prev = base - 4;
+            for band in 0..3u32 {
+                let p0 = prev + band;
+                let p1 = prev + band + 1;
+                let c0 = base + band;
+                let c1 = base + band + 1;
+                mesh.indices.extend_from_slice(&[p0, c0, p1, p1, c0, c1]);
+            }
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
+
+    // Subtle top specular highlight rim inside lit copper fill
+    let top_inset = (rect.max.x - 3.0).max(rect.min.x + 6.0);
+    if top_inset > rect.min.x + 7.0 {
+        p.line_segment(
+            [
+                Pos2::new(rect.min.x + 6.0, rect.min.y + 0.8),
+                Pos2::new(top_inset, rect.min.y + 0.8),
+            ],
+            Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(52, 48, 44, 52)),
+        );
+    }
 }
 
 fn draw_console_divider(ui: &mut egui::Ui, width: f32, edge: Color32) {

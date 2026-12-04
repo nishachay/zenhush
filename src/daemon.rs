@@ -66,7 +66,7 @@ pub fn run_daemon(open_ui_on_start: bool) {
     if shortcuts::is_gnome() && !settings.gnome_pill_opted_out {
         gnome_ext::ensure_installed_and_enabled();
     }
-    let gnome_popover_active = gnome_ext::is_active();
+    let gnome_popover_active = shortcuts::is_gnome() && gnome_ext::is_active();
 
     let mut audio = AudioEngine::new();
     audio.set_volume(settings.volume);
@@ -1001,17 +1001,18 @@ impl Core {
                     lock_default,
                 } => self.add_local_file(path, play_now, lock_default),
                 UiCmd::RemoveLocalTrack(p) => {
+                    let was_active = self.active_file.as_ref() == Some(&p);
                     self.local_tracks.retain(|t| t.path != p);
                     if self.locked_default_file.as_ref() == Some(&p) {
                         self.locked_default_file = None;
                     }
-                    if self.active_file.as_ref() == Some(&p) {
+                    if was_active {
                         self.active_file = self.local_tracks.first().map(|t| t.path.clone());
                         if self.active_file.is_none() {
                             self.is_file_mode = false;
-                            if self.playing {
-                                self.play_selected();
-                            }
+                        }
+                        if self.playing {
+                            self.play_selected();
                         }
                     }
                     self.save_settings();

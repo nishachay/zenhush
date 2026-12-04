@@ -16,14 +16,14 @@ mod linux {
     use zbus::{Connection, OwnedVariant};
 
     const UUID: &str = "zenhush@zenhush.app";
-    const EXT_VERSION: u32 = 10;
+    const EXT_VERSION: u32 = 11;
 
     const METADATA_JSON: &str = r#"{
   "uuid": "zenhush@zenhush.app",
   "name": "Zenhush",
   "description": "Minimal focus audio player directly in your GNOME top bar.",
   "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
-  "version": 10
+  "version": 11
 }
 "#;
 
@@ -99,7 +99,10 @@ mod linux {
   spacing: 14px;
   border-radius: 15px;
   background-color: #171412;
-  border: none;
+  background-gradient-direction: vertical;
+  background-gradient-start: #1B1714;
+  background-gradient-end: #14110F;
+  border-top: 1px solid rgba(255, 244, 230, 0.08);
 }
 .zenhush-menu-root.no-motion * {
   transition-duration: 0ms;
@@ -126,22 +129,26 @@ mod linux {
   color: #F2B880;
 }
 
-/* Sole solid-filled primary CTA */
+/* Sole solid-filled primary CTA with subtle warm bevel + playing glow */
 .zenhush-play-btn {
   width: 44px;
   height: 44px;
   border-radius: 99px;
   background-color: #C8823E;
   background-gradient-direction: vertical;
-  background-gradient-start: #DC9752;
-  background-gradient-end: #C47D39;
+  background-gradient-start: #E49F5A;
+  background-gradient-end: #BF7835;
   color: #16110C;
   border: 1px solid rgba(255, 240, 220, 0.30);
-  transition-duration: 120ms;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.38), 0 0 14px rgba(209, 135, 66, 0.16);
+  transition-duration: 140ms;
+}
+.zenhush-play-btn.playing {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.42), 0 0 18px rgba(209, 135, 66, 0.28);
 }
 .zenhush-play-btn:hover {
-  background-gradient-start: #E4A15D;
-  background-gradient-end: #CD8642;
+  background-gradient-start: #ECA965;
+  background-gradient-end: #CA833E;
 }
 .zenhush-play-btn:active {
   background-gradient-start: #BA7533;
@@ -160,7 +167,8 @@ mod linux {
   min-height: 28px;
   min-width: 180px;
   border-radius: 9px;
-  background-color: #231F1B;
+  background-color: #211D19;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 0 rgba(255, 244, 230, 0.035);
 }
 .zenhush-fader-pill:focus {
   box-shadow: 0 0 0 2px #F5EFE6;
@@ -171,9 +179,10 @@ mod linux {
   border-radius: 6px;
   background-color: transparent;
   color: #F6EFE6;
+  transition-duration: 120ms;
 }
 .zenhush-fader-mute:hover {
-  background-color: rgba(255, 244, 230, 0.12);
+  background-color: rgba(255, 244, 230, 0.14);
 }
 .zenhush-fader-mute:focus {
   box-shadow: 0 0 0 2px #F5EFE6;
@@ -193,12 +202,16 @@ mod linux {
   color: #B0A69A;
 }
 
-/* 3. Unified Source Console (single recessed container holding grid + local slot) */
+/* 3. Unified Source Console (concentric 13px = 8px pad + 5px padding, recessed depth) */
 .zenhush-console {
-  background-color: #211D19;
-  border-radius: 12px;
+  background-color: #1F1B18;
+  background-gradient-direction: vertical;
+  background-gradient-start: #1C1815;
+  background-gradient-end: #221D19;
+  border-radius: 13px;
   padding: 5px;
   spacing: 5px;
+  box-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.38), 0 1px 0 rgba(255, 244, 230, 0.035);
 }
 .zenhush-console-divider {
   height: 1px;
@@ -214,12 +227,12 @@ mod linux {
   height: 32px;
   padding: 0 4px;
   border-radius: 8px;
-  border: none;
+  border: 1px solid transparent;
   background-color: transparent;
   color: #ABA195;
   font-size: 12px;
   font-weight: 500;
-  transition-duration: 120ms;
+  transition-duration: 140ms;
 }
 .zenhush-pad:hover {
   background-color: rgba(255, 244, 230, 0.055);
@@ -230,11 +243,17 @@ mod linux {
 }
 .zenhush-pad.active {
   background-color: #33271B;
+  background-gradient-direction: vertical;
+  background-gradient-start: #3B2D1F;
+  background-gradient-end: #2D2217;
+  border: 1px solid rgba(229, 169, 110, 0.20);
   color: #F6D5AC;
   font-weight: 700;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
 }
 .zenhush-pad.active:hover {
-  background-color: #3C2D1F;
+  background-gradient-start: #433323;
+  background-gradient-end: #34271B;
   color: #F6D5AC;
 }
 .zenhush-pad-label {
@@ -244,7 +263,8 @@ mod linux {
   width: 12px;
   height: 2px;
   border-radius: 99px;
-  background-color: #D7904B;
+  background-color: #E29B54;
+  transition-duration: 150ms;
 }
 
 /* Integrated Local Track Slot inside Console */
@@ -253,11 +273,17 @@ mod linux {
   padding: 2px 6px 2px 8px;
   spacing: 4px;
   border-radius: 8px;
+  border: 1px solid transparent;
   background-color: transparent;
-  transition-duration: 120ms;
+  transition-duration: 140ms;
 }
 .zenhush-local-slot.active {
   background-color: #33271B;
+  background-gradient-direction: vertical;
+  background-gradient-start: #3B2D1F;
+  background-gradient-end: #2D2217;
+  border: 1px solid rgba(229, 169, 110, 0.20);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
 }
 .zenhush-track-select {
   padding: 3px 4px 3px 0;
@@ -277,7 +303,7 @@ mod linux {
   box-shadow: 0 0 0 2px #F5EFE6;
 }
 .zenhush-track-note {
-  color: #D7904B;
+  color: #E29B54;
 }
 .zenhush-inline-action {
   padding: 3px 6px;
@@ -305,6 +331,7 @@ mod linux {
   border-radius: 6px;
   color: #8E8478;
   background-color: transparent;
+  transition-duration: 120ms;
 }
 .zenhush-inline-icon-btn:hover {
   background-color: rgba(255, 244, 230, 0.09);
@@ -347,6 +374,7 @@ mod linux {
   font-feature-settings: "tnum";
   color: #8E8478;
   background-color: transparent;
+  transition-duration: 120ms;
 }
 .zenhush-timer-readout:hover {
   background-color: rgba(255, 244, 230, 0.055);
@@ -359,20 +387,22 @@ mod linux {
   color: #F6D5AC;
 }
 .zenhush-timer-seg {
-  background-color: #211D19;
+  background-color: #1E1A17;
   border-radius: 9px;
   padding: 3px;
   spacing: 2px;
+  box-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.35), 0 1px 0 rgba(255, 244, 230, 0.035);
 }
 .zenhush-timer-opt {
   padding: 4px 8px;
   border-radius: 6px;
+  border: 1px solid transparent;
   font-size: 11px;
   font-weight: 600;
   font-feature-settings: "tnum";
   color: #ABA195;
   background-color: transparent;
-  transition-duration: 120ms;
+  transition-duration: 140ms;
 }
 .zenhush-timer-opt:hover {
   background-color: rgba(255, 244, 230, 0.055);
@@ -383,6 +413,10 @@ mod linux {
 }
 .zenhush-timer-opt.active {
   background-color: #33271B;
+  background-gradient-direction: vertical;
+  background-gradient-start: #3B2D1F;
+  background-gradient-end: #2D2217;
+  border: 1px solid rgba(229, 169, 110, 0.20);
   color: #F6D5AC;
   font-weight: 700;
 }
@@ -549,10 +583,10 @@ class ZenhushIndicator extends PanelMenu.Button {
         });
         containerItem.track_hover = false;
 
-        const animationsOk = St.Settings.get().enable_animations;
+        this._animationsOk = St.Settings.get().enable_animations;
         this._root = new St.BoxLayout({
             vertical: true,
-            style_class: animationsOk ? 'zenhush-menu-root' : 'zenhush-menu-root no-motion',
+            style_class: this._animationsOk ? 'zenhush-menu-root' : 'zenhush-menu-root no-motion',
         });
         const root = this._root;
 
@@ -587,6 +621,7 @@ class ZenhushIndicator extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
         });
         this._playBtn.connect('clicked', () => this._callPlayer('PlayPause'));
+        this._bindPressScale(this._playBtn);
 
         hero.add_child(heroText);
         hero.add_child(this._playBtn);
@@ -669,6 +704,25 @@ class ZenhushIndicator extends PanelMenu.Button {
                 this._draggingVol = false;
             }
             return Clutter.EVENT_PROPAGATE;
+        });
+        this._volHit.connect('scroll-event', (_a, ev) => {
+            const dir = ev.get_scroll_direction();
+            const cur = this._state.volume ?? 70;
+            let delta = 0;
+            if (dir === Clutter.ScrollDirection.UP) delta = 2;
+            else if (dir === Clutter.ScrollDirection.DOWN) delta = -2;
+            else if (dir === Clutter.ScrollDirection.SMOOTH) {
+                const [, dy] = ev.get_scroll_delta();
+                delta = dy < 0 ? 2 : (dy > 0 ? -2 : 0);
+            }
+            if (delta !== 0) {
+                const next = Math.max(0, Math.min(100, cur + delta));
+                this._state.volume = next;
+                this._state.muted = false;
+                this._updateVolumeBar(next, false);
+                this._callCtrl('SetVolumePct', new GLib.Variant('(y)', [next]));
+            }
+            return Clutter.EVENT_STOP;
         });
         this._volHit.connect('key-press-event', (_a, ev) => {
             const sym = ev.get_key_symbol();
@@ -868,6 +922,7 @@ class ZenhushIndicator extends PanelMenu.Button {
                 btn.connect('clicked', () => {
                     this._callCtrl('SelectSound', new GLib.Variant('(u)', [idx]));
                 });
+                this._bindPressScale(btn);
                 this._soundBtns.push(btn);
                 this._soundBars.push(bar);
                 row.add_child(btn);
@@ -960,6 +1015,7 @@ class ZenhushIndicator extends PanelMenu.Button {
                 this._syncTimerPresets(mins, mins === 0 ? null : this._state.timer_remaining_secs);
                 this._callCtrl('SetTimer', new GLib.Variant('(u)', [mins]));
             });
+            this._bindPressScale(btn);
             this._timerPresetBtns.push({mins, btn});
             timerSeg.add_child(btn);
         }
@@ -1031,6 +1087,34 @@ class ZenhushIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(containerItem);
     }
 
+    _bindPressScale(actor) {
+        actor.set_pivot_point(0.5, 0.5);
+        const animateTo = (scale) => {
+            if (!this._animationsOk) {
+                actor.set_scale(scale, scale);
+                return;
+            }
+            actor.ease({
+                scale_x: scale,
+                scale_y: scale,
+                duration: 140,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+        };
+        actor.connect('button-press-event', () => {
+            animateTo(0.96);
+            return Clutter.EVENT_PROPAGATE;
+        });
+        actor.connect('button-release-event', () => {
+            animateTo(1.0);
+            return Clutter.EVENT_PROPAGATE;
+        });
+        actor.connect('leave-event', () => {
+            animateTo(1.0);
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+
     _applyVolPointer(event) {
         const [ex] = event.get_coords();
         const [tx] = this._volHit.get_transformed_position();
@@ -1064,8 +1148,11 @@ class ZenhushIndicator extends PanelMenu.Button {
         cr.closePath();
         cr.clipPreserve();
 
-        // Recessed track fill (#231F1B)
-        cr.setSourceRGBA(0.137, 0.122, 0.106, 1.0);
+        // Carved vertical trough shading (#1B1815 top -> #24201C bottom)
+        const trough = new Cairo.LinearGradient(0, 0, 0, h);
+        trough.addColorStopRGBA(0, 0.106, 0.094, 0.082, 1.0);
+        trough.addColorStopRGBA(1, 0.141, 0.125, 0.110, 1.0);
+        cr.setSource(trough);
         cr.fill();
 
         if (fillW > 0) {
@@ -1073,20 +1160,32 @@ class ZenhushIndicator extends PanelMenu.Button {
                 cr.setSourceRGBA(0.69, 0.655, 0.604, 0.28);
             } else {
                 const grad = new Cairo.LinearGradient(0, 0, Math.max(w, 1), 0);
-                grad.addColorStopRGBA(0, 0.612, 0.380, 0.169, 1.0); // #9C612B
-                grad.addColorStopRGBA(1, 0.800, 0.518, 0.251, 1.0); // #CC8440
+                grad.addColorStopRGBA(0, 0.612, 0.380, 0.169, 1.0); // #9C612B (WCAG AA under mute icon)
+                grad.addColorStopRGBA(1, 0.855, 0.569, 0.294, 1.0); // #DA914B
                 cr.setSource(grad);
             }
             cr.rectangle(0, 0, fillW, h);
             cr.fill();
+
+            if (!muted) {
+                // Top specular highlight rim inside lit copper fill
+                cr.setSourceRGBA(1.0, 0.957, 0.902, 0.20);
+                cr.rectangle(0, 0, fillW, 1.2);
+                cr.fill();
+            }
         }
 
+        // Subtle inner top recess shadow over capsule
+        cr.setSourceRGBA(0, 0, 0, 0.26);
+        cr.rectangle(0, 0, w, 1.0);
+        cr.fill();
+
         if (!muted && clamped > 2 && w > 12) {
-            const capX = Math.max(2, Math.min(w - 4.5, fillW - 4.5));
+            const capW = this._draggingVol ? 3.0 : 2.5;
+            const capX = Math.max(2, Math.min(w - capW - 2, fillW - capW - 2));
             const capY = Math.round((h - 16) * 0.5);
             const capH = 16;
-            const capW = 2.5;
-            const crR = 1.25;
+            const crR = capW * 0.5;
             cr.newSubPath();
             cr.arc(capX + capW - crR, capY + crR, crR, -Math.PI * 0.5, 0);
             cr.arc(capX + capW - crR, capY + capH - crR, crR, 0, Math.PI * 0.5);
@@ -1163,6 +1262,7 @@ class ZenhushIndicator extends PanelMenu.Button {
             ? 'media-playback-pause-symbolic'
             : 'media-playback-start-symbolic';
         this._playIcon.translation_x = st.playing ? 0 : 1.5;
+        this._playBtn.style_class = st.playing ? 'zenhush-play-btn playing' : 'zenhush-play-btn';
         this._playBtn.accessible_name = st.playing ? 'Pause focus audio' : 'Play focus audio';
 
         // Volume
@@ -1205,11 +1305,20 @@ class ZenhushIndicator extends PanelMenu.Button {
         // 1-Click Sleep Timer Presets Row
         this._syncTimerPresets(st.timer_minutes || 0, st.timer_remaining_secs);
 
-        // Toggle Switch Footer
+        // Toggle Switch Footer (150ms smooth knob ease gated on enable_animations)
         this._autostartBtn.style_class = st.autostart
             ? 'zenhush-switch-btn on'
             : 'zenhush-switch-btn';
-        this._switchKnob.set_position(st.autostart ? 12 : 2, 2);
+        const knobX = st.autostart ? 12 : 2;
+        if (this._animationsOk) {
+            this._switchKnob.ease({
+                x: knobX,
+                duration: 150,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+        } else {
+            this._switchKnob.set_position(knobX, 2);
+        }
         this._switchKnob.set_size(10, 10);
         this._autostartBtn.accessible_name = st.autostart
             ? 'Start at login, enabled'
@@ -1338,9 +1447,28 @@ export default class ZenhushTopBarExtension extends Extension {
             .unwrap_or(0)
     }
 
+    async fn shell_extensions_owned(conn: &Connection) -> bool {
+        let Ok(msg) = conn
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "NameHasOwner",
+                &("org.gnome.Shell.Extensions",),
+            )
+            .await
+        else {
+            return false;
+        };
+        msg.body().deserialize::<bool>().unwrap_or(false)
+    }
+
     pub fn is_active() -> bool {
         let info = dbus_block_on(async {
             let conn = Connection::session().await.ok()?;
+            if !shell_extensions_owned(&conn).await {
+                return None;
+            }
             let msg = conn
                 .call_method(
                     Some("org.gnome.Shell.Extensions"),
@@ -1418,8 +1546,13 @@ export default class ZenhushTopBarExtension extends Extension {
 
     fn enable_extension_dbus() -> bool {
         ensure_gsettings_enabled();
-        let enabled = dbus_block_on(async {
+        let outcome = dbus_block_on(async {
             let conn = Connection::session().await.ok()?;
+            if !shell_extensions_owned(&conn).await {
+                // Avoid auto-activating org.gnome.Shell.Extensions (gjs/portals)
+                // when GNOME Shell isn't running; gsettings already registered it.
+                return Some((false, false));
+            }
             let _ = conn
                 .call_method(
                     Some("org.gnome.Shell.Extensions"),
@@ -1439,20 +1572,21 @@ export default class ZenhushTopBarExtension extends Extension {
                 )
                 .await
                 .ok()?;
-            reply.body().deserialize::<bool>().ok()
+            let ok = reply.body().deserialize::<bool>().unwrap_or(false);
+            Some((true, ok))
         })
-        .flatten()
-        .unwrap_or(false);
-        if enabled {
-            return true;
+        .flatten();
+        match outcome {
+            Some((_, true)) => true,
+            Some((false, false)) => false,
+            _ => Command::new("gnome-extensions")
+                .args(["enable", UUID])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false),
         }
-        Command::new("gnome-extensions")
-            .args(["enable", UUID])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
     }
 
     pub fn install_gnome_pill() -> Result<String, String> {
