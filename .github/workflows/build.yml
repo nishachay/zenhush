@@ -27,7 +27,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Build Linux on the oldest supported glibc we ship for. `ubuntu-latest`
+        # has moved past glibc 2.39, and a binary built there refuses to start on
+        # Ubuntu 22.04/24.04 ("GLIBC_2.43 not found"). ubuntu-22.04 = glibc 2.35.
+        os: [ubuntu-22.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -39,6 +42,15 @@ jobs:
         run: cargo test --locked
       - name: Build release binary
         run: cargo build --release --locked
+      - name: Verify Linux glibc baseline (<= 2.35)
+        if: runner.os == 'Linux'
+        run: |
+          MAX=$(readelf -V target/release/zenhush | grep -o 'GLIBC_2\.[0-9]*' | sort -V | tail -n1)
+          echo "highest GLIBC version referenced: $MAX"
+          if [ "$MAX" != "GLIBC_2.35" ]; then
+            echo "::error::Linux binary requires $MAX but the release baseline is GLIBC_2.35 (Ubuntu 22.04)."
+            exit 1
+          fi
       - name: Stage artifact
         shell: bash
         run: |
